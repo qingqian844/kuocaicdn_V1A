@@ -28,6 +28,7 @@ public class SelfHostedNodeGroup implements Serializable {
     private String cnameLabel;
     private String coverage;
     private String dnsRecordIds;
+    private Integer sharedCacheEnabled;
     private Integer isDefault;
     private String status;
     private String remark;

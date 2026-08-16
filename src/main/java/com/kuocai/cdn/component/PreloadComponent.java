@@ -39,7 +39,6 @@ public class PreloadComponent {
         loadWebsiteBaseConfig();
         loadWebsitePermissionConfig();
         loadAuthenticationConfig();
-        loadPayConfig();
         loadWechatCodeConfig();
         loadEmailConfig();
         loadSmsConfig();
@@ -74,16 +73,6 @@ public class PreloadComponent {
     public void loadWebsitePermissionConfig() {
         log.info("========== 加载系统权限配置 ==========");
         SystemConfig.websitePermissionConfig = sysConfigService.getConfigContentVo(WebsitePermissionConfigVo.class, ConfigBizTypeConstants.WEBSITE_PERMISSION_CONFIG);
-    }
-
-    /**
-     * 加载系统支付配置
-     */
-    public void loadPayConfig() {
-        log.info("========== 加载系统支付配置 ==========");
-        SystemConfig.aliPayConfig = sysConfigService.getConfigContentVo(AliPayConfigVo.class, ConfigBizTypeConstants.ALIPAY_CONFIG);
-        SystemConfig.weChatConfig = sysConfigService.getConfigContentVo(WeChatConfigVo.class, ConfigBizTypeConstants.WECHAT_CONFIG);
-        SystemConfig.aliWithdrawConfig = sysConfigService.getConfigContentVo(AliWithdrawConfigVo.class, ConfigBizTypeConstants.ALI_WITHDRAW_CONFIG);
     }
 
     /**

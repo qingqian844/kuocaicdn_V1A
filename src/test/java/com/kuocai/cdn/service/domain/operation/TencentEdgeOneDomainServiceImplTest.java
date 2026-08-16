@@ -35,7 +35,9 @@ import com.tencentcloudapi.teo.v20220901.models.ModifyL7AccRuleRequest;
 import com.tencentcloudapi.teo.v20220901.models.ModifySecurityPolicyRequest;
 import com.tencentcloudapi.teo.v20220901.models.NoCache;
 import com.tencentcloudapi.teo.v20220901.models.OriginDetail;
+import com.tencentcloudapi.teo.v20220901.models.OriginGroup;
 import com.tencentcloudapi.teo.v20220901.models.OriginInfo;
+import com.tencentcloudapi.teo.v20220901.models.OriginRecord;
 import com.tencentcloudapi.teo.v20220901.models.RequestBodyTransferTimeout;
 import com.tencentcloudapi.teo.v20220901.models.RuleEngineItem;
 import com.tencentcloudapi.teo.v20220901.models.SecurityAction;
@@ -650,6 +652,112 @@ class TencentEdgeOneDomainServiceImplTest {
         assertTrue(unchanged);
         assertNotNull(hostChanged);
         assertFalse(hostChanged);
+    }
+
+    @Test
+    void edgeOneModifyOriginRequestUsesStoredZoneAndIncludesHostProtocolAndPorts() {
+        OriginInfo originInfo = ReflectionTestUtils.invokeMethod(
+                service,
+                "buildOriginInfo",
+                "domain",
+                "cc.shejiaodj.com",
+                null,
+                "new-host.example.com"
+        );
+
+        ModifyAccelerationDomainRequest request = ReflectionTestUtils.invokeMethod(
+                service,
+                "buildModifyOriginRequest",
+                "zone-stored",
+                "static.example.com",
+                originInfo,
+                "follow",
+                8080,
+                8443
+        );
+
+        assertNotNull(request);
+        assertEquals("zone-stored", request.getZoneId());
+        assertEquals("static.example.com", request.getDomainName());
+        assertNotNull(request.getOriginInfo());
+        assertEquals("IP_DOMAIN", request.getOriginInfo().getOriginType());
+        assertEquals("cc.shejiaodj.com", request.getOriginInfo().getOrigin());
+        assertEquals("new-host.example.com", request.getOriginInfo().getHostHeader());
+        assertEquals("FOLLOW", request.getOriginProtocol());
+        assertEquals(8080L, request.getHttpOriginPort());
+        assertEquals(8443L, request.getHttpsOriginPort());
+    }
+
+    @Test
+    void edgeOneOriginGroupHostAndRecordsAreUsedForDisplay() {
+        OriginDetail origin = new OriginDetail();
+        origin.setOriginType("ORIGIN_GROUP");
+        origin.setOrigin("origin-main");
+        origin.setHostHeader("old-host.example.com");
+        OriginRecord first = new OriginRecord();
+        first.setRecord("192.0.2.10");
+        first.setType("IP_DOMAIN");
+        OriginRecord second = new OriginRecord();
+        second.setRecord("origin.example.com");
+        second.setType("IP_DOMAIN");
+        OriginGroup group = new OriginGroup();
+        group.setGroupId("origin-main");
+        group.setHostHeader("new-host.example.com");
+        group.setRecords(new OriginRecord[]{first, second});
+
+        String host = ReflectionTestUtils.invokeMethod(
+                service, "resolveOriginHostHeader", origin, group, "static.example.com");
+        String records = ReflectionTestUtils.invokeMethod(service, "joinOriginRecords", group);
+        String recordType = ReflectionTestUtils.invokeMethod(service, "firstOriginRecordType", group);
+
+        assertEquals("new-host.example.com", host);
+        assertEquals("192.0.2.10;origin.example.com", records);
+        assertEquals("IP_DOMAIN", recordType);
+    }
+
+    @Test
+    void edgeOneDirectOriginReadbackRequiresTheRequestedHostAndTransport() {
+        OriginDetail origin = new OriginDetail();
+        origin.setOriginType("IP_DOMAIN");
+        origin.setOrigin("cc.shejiaodj.com");
+        origin.setHostHeader("new-host.example.com");
+        AccelerationDomain current = new AccelerationDomain();
+        current.setOriginDetail(origin);
+        current.setOriginProtocol("FOLLOW");
+        current.setHttpOriginPort(8080L);
+        current.setHttpsOriginPort(8443L);
+
+        Boolean applied = ReflectionTestUtils.invokeMethod(
+                service,
+                "isSameDirectOriginConfig",
+                current,
+                "static.example.com",
+                "IP_DOMAIN",
+                "cc.shejiaodj.com",
+                "",
+                "new-host.example.com",
+                "follow",
+                8080,
+                8443
+        );
+        Boolean staleHost = ReflectionTestUtils.invokeMethod(
+                service,
+                "isSameDirectOriginConfig",
+                current,
+                "static.example.com",
+                "IP_DOMAIN",
+                "cc.shejiaodj.com",
+                "",
+                "another-host.example.com",
+                "follow",
+                8080,
+                8443
+        );
+
+        assertNotNull(applied);
+        assertTrue(applied);
+        assertNotNull(staleHost);
+        assertFalse(staleHost);
     }
 
     @Test

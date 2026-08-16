@@ -26,7 +26,6 @@ import com.kuocai.cdn.service.CdnDomainService;
 import com.kuocai.cdn.service.CdnAreaRouteService;
 import com.kuocai.cdn.service.CdnServiceAreaPolicyService;
 import com.kuocai.cdn.service.EdgeOneDomainQuotaService;
-import com.kuocai.cdn.service.FlowDonateService;
 import com.kuocai.cdn.service.domain.operation.CdnetworksDomainServiceImpl;
 import com.kuocai.cdn.service.domain.operation.ICdnPlatformService;
 import com.kuocai.cdn.service.domain.operation.MultiCdnDomainServiceImpl;
@@ -44,7 +43,6 @@ import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Scope;
-import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -88,15 +86,6 @@ public class CdnDomainController extends BaseController {
         this.cdnAreaRouteService = cdnAreaRouteService;
         this.multiCdnDomainService = multiCdnDomainService;
         this.executorService = executorService;
-    }
-
-    /**
-     * Compatibility constructor for integrations compiled against the pre-open-source signature.
-     */
-    CdnDomainController(CdnDomainService service, FlowDonateService ignoredFlowDonateService,
-                        EdgeOneDomainQuotaService edgeOneDomainQuotaService, MongoTemplate ignoredMongoTemplate,
-                        Executor executorService) {
-        this(service, edgeOneDomainQuotaService, null, null, null, executorService);
     }
 
     /**
@@ -166,6 +155,9 @@ public class CdnDomainController extends BaseController {
                             EdgeOneFailureReasonFormatter.defaultReason(cdnDomain.getServiceArea()));
                 }
                 service.save(cdnDomain);
+                if (!isAdmin()) {
+                    return RespResult.fail(CdnDomainService.USER_DOMAIN_CONFIGURATION_FAILURE);
+                }
                 return RespResult.fail(Assert.notEmpty(cdnDomain.getFailureReason())
                         ? cdnDomain.getFailureReason()
                         : "上游存在配置失败的域名，请联系管理员处理");
@@ -411,9 +403,9 @@ public class CdnDomainController extends BaseController {
     }
 
     @RateLimiter
-    @PostMapping("retrySelfHostedConfig")
+    @PostMapping({"retrySelfHostedConfig", "retryDomainConfig"})
     @SysLog(module = "站点管理", describe = "重试自建 CDN 域名配置")
-    public RespResult retrySelfHostedConfig(@RequestParam("id") Long id) {
+    public RespResult retryDomainConfig(@RequestParam("id") Long id) {
         if (Assert.isEmpty(id)) {
             return RespResult.paramEmpty("domainId");
         }
@@ -433,10 +425,14 @@ public class CdnDomainController extends BaseController {
         }
         try {
             CdnDomain updated = CdnPlatformFactory.getCdnPlatform(cdnDomain.getRoute()).configDNS(cdnDomain);
-            return RespResult.success("自建 CDN 域名配置成功", updated);
+            return isAdmin()
+                    ? RespResult.success("域名配置成功", updated)
+                    : RespResult.success("域名配置成功");
         } catch (Exception e) {
             log.error("重试自建 CDN 域名[{}]配置失败：{}", cdnDomain.getDomainName(), e.getMessage(), e);
-            return RespResult.fail("自建 CDN 域名配置失败：" + e.getMessage());
+            return isAdmin()
+                    ? RespResult.fail("域名配置失败：" + e.getMessage())
+                    : RespResult.fail(CdnDomainService.USER_DOMAIN_CONFIGURATION_FAILURE);
         }
     }
 
@@ -732,7 +728,15 @@ public class CdnDomainController extends BaseController {
         if (records.isEmpty()) {
             return null;
         }
-        JSONObject result = new JSONObject(records.getJSONObject(0));
+        return buildVerifyRecordResult(records);
+    }
+
+    static JSONObject buildVerifyRecordResult(JSONArray records) {
+        JSONObject result = new JSONObject();
+        JSONObject firstRecord = records.getJSONObject(0);
+        if (firstRecord != null) {
+            result.putAll(firstRecord);
+        }
         result.put("verifyRecords", records);
         return result;
     }

@@ -14,11 +14,13 @@ import com.kuocai.cdn.entity.SelfHostedCacheJob;
 import com.kuocai.cdn.entity.SelfHostedCacheJobNode;
 import com.kuocai.cdn.entity.SelfHostedDomainConfig;
 import com.kuocai.cdn.entity.SelfHostedGroupNode;
+import com.kuocai.cdn.entity.SelfHostedNode;
 import com.kuocai.cdn.entity.SysUser;
 import com.kuocai.cdn.enumeration.CacheTaskType;
 import com.kuocai.cdn.enumeration.domainmerage.CdnRoute;
 import com.kuocai.cdn.exception.CdnHuaweiException;
 import com.kuocai.cdn.exception.BusinessException;
+import com.kuocai.cdn.service.SelfHostedCacheWriterSelector;
 import com.kuocai.cdn.vo.cacheset.CacheTaskVo;
 import org.springframework.stereotype.Service;
 
@@ -29,6 +31,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.LinkedHashMap;
 import java.util.ArrayList;
+import java.util.Locale;
 import java.net.URI;
 
 @Service
@@ -106,13 +109,20 @@ public class SelfHostedDomainCacheSettingServiceImpl implements ICdnCacheSetting
                 SelfHostedDomainConfig config = domainConfigDao.selectOne(new QueryWrapper<SelfHostedDomainConfig>()
                         .eq("cdn_domain_id", domain.getId()).eq("status", "enabled").last("LIMIT 1"));
                 if (config == null) continue;
+                Map<String, List<SelfHostedNode>> candidatesByStorage = new LinkedHashMap<>();
                 for (SelfHostedGroupNode relation : groupNodeDao.selectList(
                         new QueryWrapper<SelfHostedGroupNode>().eq("group_id", config.getNodeGroupId()))) {
-                    Date onlineAfter = new Date(System.currentTimeMillis() - 90_000L);
-                    if (nodeDao.selectCount(new QueryWrapper<com.kuocai.cdn.entity.SelfHostedNode>()
-                            .eq("id", relation.getNodeId()).eq("enabled", 1)
-                            .in("status", "online", "degraded").ge("last_heartbeat", onlineAfter)) > 0) {
-                        result.computeIfAbsent(relation.getNodeId(), key -> new ArrayList<>()).add(url);
+                    SelfHostedNode candidate = nodeDao.selectById(relation.getNodeId());
+                    if (isAvailable(candidate)) {
+                        String storageKey = normalizedStorageKey(candidate.getCacheStorageKey());
+                        String dispatchKey = storageKey == null ? "node:" + candidate.getId() : "storage:" + storageKey;
+                        candidatesByStorage.computeIfAbsent(dispatchKey, key -> new ArrayList<>()).add(candidate);
+                    }
+                }
+                for (List<SelfHostedNode> candidates : candidatesByStorage.values()) {
+                    SelfHostedNode worker = SelfHostedCacheWriterSelector.select(candidates);
+                    if (worker != null) {
+                        addTarget(result, worker.getId(), url);
                     }
                 }
             }
@@ -120,6 +130,27 @@ public class SelfHostedDomainCacheSettingServiceImpl implements ICdnCacheSetting
             throw new BusinessException("缓存任务 URL 格式不正确：" + e.getMessage());
         }
         return result;
+    }
+
+    private boolean isAvailable(SelfHostedNode node) {
+        if (node == null || !Integer.valueOf(1).equals(node.getEnabled())
+                || !("online".equals(node.getStatus()) || "degraded".equals(node.getStatus()))) {
+            return false;
+        }
+        return node.getLastHeartbeat() != null
+                && node.getLastHeartbeat().getTime() >= System.currentTimeMillis() - 90_000L;
+    }
+
+    private String normalizedStorageKey(String value) {
+        return value == null || value.trim().isEmpty() ? null : value.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private void addTarget(Map<Long, List<String>> targets, Long nodeId, String url) {
+        if (nodeId == null) return;
+        List<String> nodeUrls = targets.computeIfAbsent(nodeId, key -> new ArrayList<>());
+        if (!nodeUrls.contains(url)) {
+            nodeUrls.add(url);
+        }
     }
 
     private String statusName(String status) {

@@ -31,7 +31,6 @@ async function updateUserInfo() {
     autoLayer(data);
     setTimeout(reload, 1000);
 }
-
 /** 更新用户密码*/
 async function updatePassword() {
     let id = $('#id').val();
@@ -136,7 +135,9 @@ async function saveWebsiteBaseConfig() {
     }
     try {
         let formdata = new FormData();
-        appendWebsiteImageFormData(formdata, "websiteIconImgUrl", "websiteIconImg", "#websiteIconImg", "#updateWebsiteIconFile");
+        if (!appendWebsiteIconFormData(formdata)) {
+            return;
+        }
         appendWebsiteImageFormData(formdata, "defaultAvatarImgUrl", "defaultAvatarImg", "#defaultAvatarImg", "#updateDefaultAvatarFile");
         if (!appendWebsiteLogoFormData(formdata)) {
             return;
@@ -148,15 +149,7 @@ async function saveWebsiteBaseConfig() {
         formdata.append("websiteAnnouncement", $('#websiteAnnouncement').val())
         formdata.append("defaultFlowPrice", $('#defaultFlowPrice').val())
         formdata.append("maxDomainCount", $('#maxDomainCount').val())
-        formdata.append("inviteRewardGb", 0)
-        formdata.append("invitedRewardGb", 0)
-        formdata.append("monthGiftGb", 0)
-        formdata.append("maxDomainCountProxy", 0)
         formdata.append("icpNumber", $('#icpNumber').val())
-        formdata.append("edgeoneDomainQuotaEnabled", false)
-        formdata.append("edgeoneFreeDomainQuota", 0)
-        formdata.append("edgeoneDomainQuotaPrice", 0)
-        formdata.append("edgeoneDomainQuotaValidDays", 0)
         formdata.append("defaultUserRoute", $('#defaultUserRoute').val() || '')
         formdata.append("mainlandEnabledTargets", $('.mainlandEnabledTarget:checked:not(:disabled)').map(function () { return this.value }).get().join(','))
         formdata.append("overseasEnabledTargets", $('.overseasEnabledTarget:checked:not(:disabled)').map(function () { return this.value }).get().join(','))
@@ -185,6 +178,24 @@ async function saveWebsiteBaseConfig() {
     }
 }
 
+function appendWebsiteIconFormData(formdata) {
+    const fileInput = document.getElementById("updateWebsiteIconFile");
+    const file = fileInput && fileInput.files ? fileInput.files[0] : null;
+    if (file) {
+        formdata.append("websiteIconImgUrl", "false");
+        formdata.append("websiteIconImg", file);
+        return true;
+    }
+
+    const iconUrl = ($('#websiteIconUrl').val() || '').trim();
+    if (iconUrl && !isValidWebsiteImageUrl(iconUrl)) {
+        layerWarn("网站图标链接必须使用 http、https 或站内绝对路径");
+        return false;
+    }
+    formdata.append("websiteIconImgUrl", iconUrl || "false");
+    return true;
+}
+
 function appendWebsiteLogoFormData(formdata) {
     const fileInput = document.getElementById("updateWebsiteLogoFile");
     const file = fileInput && fileInput.files ? fileInput.files[0] : null;
@@ -195,7 +206,7 @@ function appendWebsiteLogoFormData(formdata) {
     }
 
     const logoUrl = ($('#websiteLogoUrl').val() || '').trim();
-    if (logoUrl && !isValidWebsiteLogoUrl(logoUrl)) {
+    if (logoUrl && !isValidWebsiteImageUrl(logoUrl)) {
         layerWarn("Logo 链接必须使用 http、https 或站内绝对路径");
         return false;
     }
@@ -203,7 +214,7 @@ function appendWebsiteLogoFormData(formdata) {
     return true;
 }
 
-function isValidWebsiteLogoUrl(value) {
+function isValidWebsiteImageUrl(value) {
     if (!value || /[\s<>"']/.test(value)) {
         return false;
     }
@@ -215,6 +226,54 @@ function isValidWebsiteLogoUrl(value) {
         return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && !!parsed.hostname;
     } catch (e) {
         return false;
+    }
+}
+
+function isValidWebsiteLogoUrl(value) {
+    return isValidWebsiteImageUrl(value);
+}
+
+function handleWebsiteIconFileChange() {
+    const input = document.getElementById('updateWebsiteIconFile');
+    if (input && input.files && input.files.length > 0) {
+        $('#websiteIconUrl').val('');
+    }
+}
+
+function handleWebsiteIconUrlInput() {
+    const iconUrl = ($('#websiteIconUrl').val() || '').trim();
+    const fileInput = document.getElementById('updateWebsiteIconFile');
+    if (iconUrl && fileInput) {
+        fileInput.value = '';
+    }
+}
+
+function previewWebsiteIconUrl() {
+    const iconUrl = ($('#websiteIconUrl').val() || '').trim();
+    if (!isValidWebsiteImageUrl(iconUrl)) {
+        layerWarn("请输入正确的网站图标链接");
+        return;
+    }
+    const preview = new Image();
+    preview.onload = function () {
+        $('#websiteIconImg').attr('src', iconUrl);
+        const fileInput = document.getElementById('updateWebsiteIconFile');
+        if (fileInput) {
+            fileInput.value = '';
+        }
+    };
+    preview.onerror = function () {
+        layerWarn("网站图标链接无法加载");
+    };
+    preview.src = iconUrl;
+}
+
+function clearWebsiteIcon() {
+    $('#websiteIconUrl').val('');
+    $('#websiteIconImg').removeAttr('src');
+    const fileInput = document.getElementById('updateWebsiteIconFile');
+    if (fileInput) {
+        fileInput.value = '';
     }
 }
 
@@ -235,7 +294,7 @@ function handleWebsiteLogoUrlInput() {
 
 function previewWebsiteLogoUrl() {
     const logoUrl = ($('#websiteLogoUrl').val() || '').trim();
-    if (!isValidWebsiteLogoUrl(logoUrl)) {
+    if (!isValidWebsiteImageUrl(logoUrl)) {
         layerWarn("请输入正确的 Logo 图片链接");
         return;
     }
@@ -263,7 +322,9 @@ function clearWebsiteLogo() {
 }
 
 function appendWebsiteImageFormData(formdata, urlField, fileField, imageSelector, fileSelector) {
-    let imageSrc = $(imageSelector).attr("src") || "";
+    const image = $(imageSelector);
+    let imageSrc = image.attr("src") || "";
+    const persistedSrc = image.attr("data-persisted-src");
     let fileInput = $(fileSelector).get(0);
     let file = fileInput && fileInput.files ? fileInput.files[0] : null;
     if (file) {
@@ -271,11 +332,63 @@ function appendWebsiteImageFormData(formdata, urlField, fileField, imageSelector
         formdata.append(fileField, file);
         return;
     }
+    if (persistedSrc !== undefined) {
+        formdata.append(urlField, persistedSrc || "false");
+        return;
+    }
     if (imageSrc && !imageSrc.startsWith("data:")) {
         formdata.append(urlField, imageSrc);
     } else {
         formdata.append(urlField, "false");
     }
+}
+
+function openWebsiteQrCodeFileChooser(inputId) {
+    const input = document.getElementById(inputId);
+    if (!input) {
+        layerFail("上传控件加载失败，请刷新页面后重试");
+        return;
+    }
+    input.click();
+}
+
+function handleWebsiteQrCodeFileChange(input, previewId, statusId) {
+    const file = input && input.files ? input.files[0] : null;
+    if (!file) {
+        return;
+    }
+
+    const extension = (file.name.split('.').pop() || '').toLowerCase();
+    const allowedExtensions = ['png', 'jpg', 'jpeg', 'webp'];
+    if (!allowedExtensions.includes(extension)
+        || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+        input.value = '';
+        layerWarn("二维码仅支持 PNG、JPG、JPEG 或 WebP 图片");
+        return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+        input.value = '';
+        layerWarn("二维码图片不能超过 10MB");
+        return;
+    }
+
+    const preview = document.getElementById(previewId);
+    const status = document.getElementById(statusId);
+    const reader = new FileReader();
+    reader.onload = function (event) {
+        if (preview) {
+            preview.src = event.target.result;
+        }
+        if (status) {
+            status.classList.add('text-success');
+            status.textContent = '已选择 ' + file.name + '，点击页面底部“保存网站设置”后生效';
+        }
+    };
+    reader.onerror = function () {
+        input.value = '';
+        layerFail("图片读取失败，请重新选择");
+    };
+    reader.readAsDataURL(file);
 }
 
 /** 恢复默认首页前端代码 */
@@ -547,22 +660,14 @@ async function saveEmailServiceConfig() {
 async function saveEmailTemplateConfig() {
     let notifyTemplateContent = $('#notifyTemplateContent').val();
     let forgetPasswordTemplateContent = $('#forgetPasswordTemplateContent').val();
-    let packetExpirationTemplateContent = $('#packetExpirationTemplateContent').val();
-    let packetWillExpirationTemplateContent = $('#packetWillExpirationTemplateContent').val();
-    let packetGiveOutTemplateContent = $('#packetGiveOutTemplateContent').val();
-    let packetWillGiveOutTemplateContent = $('#packetWillGiveOutTemplateContent').val();
     let workOrderMessageTemplateContent = $('#workOrderMessageTemplateContent').val();
     // 这里有坑，只能使用prop("checked")，直接使用checked会返回undefined
     // let safeVerifyStatus = $('#safeVerifyStatus').prop("checked");
     let data = await sendRequest(
         "POST",
         "SysConfig/saveEmailTemplateConfig", {
-            packetWillExpirationTemplateContent: packetWillExpirationTemplateContent,
             forgetPasswordTemplateContent: forgetPasswordTemplateContent,
-            packetGiveOutTemplateContent: packetGiveOutTemplateContent,
-            packetWillGiveOutTemplateContent: packetWillGiveOutTemplateContent,
             notifyTemplateContent: notifyTemplateContent,
-            packetExpirationTemplateContent: packetExpirationTemplateContent,
             workOrderMessageTemplateContent: workOrderMessageTemplateContent
         });
     autoLayer(data);
@@ -592,10 +697,6 @@ async function saveSmsServiceConfig() {
 /** 短信模版配置*/
 async function saveSmsTemplateConfig() {
     let notifyTemplateTitle = $('#notifyTemplateTitle').val();
-    let packetExpirationTemplateTitle = $('#packetExpirationTemplateTitle').val();
-    let packetWillExpirationTemplateTitle = $('#packetWillExpirationTemplateTitle').val();
-    let packetGiveOutTemplateTitle = $('#packetGiveOutTemplateTitle').val();
-    let packetWillGiveOutTemplateTitle = $('#packetWillGiveOutTemplateTitle').val();
     let forgetPasswordTemplateTitle = $('#forgetPasswordTemplateTitle').val();
     // 这里有坑，只能使用prop("checked")，直接使用checked会返回undefined
     // let safeVerifyStatus = $('#safeVerifyStatus').prop("checked");
@@ -603,11 +704,7 @@ async function saveSmsTemplateConfig() {
         "POST",
         "SysConfig/saveSmsTemplateConfig", {
             notifyTemplateTitle: notifyTemplateTitle,
-            packetExpirationTemplateTitle: packetExpirationTemplateTitle,
-            packetWillExpirationTemplateTitle: packetWillExpirationTemplateTitle,
-            packetGiveOutTemplateTitle: packetGiveOutTemplateTitle,
-            forgetPasswordTemplateTitle: forgetPasswordTemplateTitle,
-            packetWillGiveOutTemplateTitle: packetWillGiveOutTemplateTitle
+            forgetPasswordTemplateTitle: forgetPasswordTemplateTitle
         });
     autoLayer(data);
     setTimeout(reload, 1000);
@@ -1095,7 +1192,6 @@ function confirmUnbind(callback) {
     $('body').append($(confirm));
     turnModal('confirmModal', 'on')
 }
-
 /**
  * 确认发布公告操作
  * @param callback
@@ -1111,63 +1207,6 @@ function confirmPublish(callback) {
               </div>
               <div class="modal-body">
                 <p>发布此条公告将立马生效，之前发布的变为历史，确定发布吗？</p>
-              </div>
-              <div class="modal-footer">
-                <button type="button" class="btn btn-white" data-bs-dismiss="modal">取消</button>
-                <button type="button" class="btn btn-primary" onclick="${callback}">确认</button>
-              </div>
-            </div>
-          </div>
-        </div>
-    `
-    $('body').append($(confirm));
-    turnModal('confirmModal', 'on')
-}
-
-/**
- * 确认撤回操作
- * @param callback
- */
-function confirmToWithdraw(callback) {
-    let confirm = `
-        <div id="confirmModal" class="modal fade" tabindex="-1" role="dialog" aria-labelledby="exampleModalCenterTitle" aria-hidden="true">
-          <div class="modal-dialog modal-dialog-centered" role="document">
-            <div class="modal-content">
-              <div class="modal-header">
-                <h5 class="modal-title" id="exampleModalCenterTitle"><i class="bi bi-exclamation-circle-fill text-danger"></i> 撤回操作</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-              </div>
-              <div class="modal-body">
-                <p>确定撤回赠送给用户的流量吗？</p>
-              </div>
-              <div class="modal-footer">
-                <button type="button" class="btn btn-white" data-bs-dismiss="modal">取消</button>
-                <button type="button" class="btn btn-primary" onclick="${callback}">确认</button>
-              </div>
-            </div>
-          </div>
-        </div>
-    `
-    $('body').append($(confirm));
-    turnModal('confirmModal', 'on')
-}
-
-
-/**
- * 确认退款操作
- * @param callback
- */
-function confirmToUserRefund(callback) {
-    let confirm = `
-        <div id="confirmModal" class="modal fade" tabindex="-1" role="dialog" aria-labelledby="exampleModalCenterTitle" aria-hidden="true">
-          <div class="modal-dialog modal-dialog-centered" role="document">
-            <div class="modal-content">
-              <div class="modal-header">
-                <h5 class="modal-title" id="exampleModalCenterTitle"><i class="bi bi-exclamation-circle-fill text-danger"></i> 退款操作</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-              </div>
-              <div class="modal-body">
-                <p>确定退款此流量包吗？</p>
               </div>
               <div class="modal-footer">
                 <button type="button" class="btn btn-white" data-bs-dismiss="modal">取消</button>

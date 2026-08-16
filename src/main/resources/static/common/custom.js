@@ -405,6 +405,9 @@ function getRequestErrorMessage(xhr, errorThrown) {
                 return response.message;
             }
         } catch (e) {
+            if (xhr.status >= 200 && xhr.status < 300) {
+                return '服务器响应不完整，请稍后重试；系统会自动查询创建结果';
+            }
         }
     }
     if (xhr && xhr.status === 401) {
@@ -412,6 +415,9 @@ function getRequestErrorMessage(xhr, errorThrown) {
     }
     if (xhr && xhr.status === 405) {
         return '页面脚本已过期，请刷新页面后重新提交';
+    }
+    if (errorThrown && /SyntaxError|parsererror|JSON/i.test(String(errorThrown))) {
+        return '服务器响应格式异常，请稍后重试';
     }
     return errorThrown;
 }

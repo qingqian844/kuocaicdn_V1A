@@ -139,7 +139,7 @@ public class SysConfigController extends BaseController {
                     .maxDomainCount(maxDomainCount)
                     .defaultFlowPrice(BigDecimal.valueOf(defaultFlowPrice)).icpNumber(icpNumber)
                     // 判断文件是否已经存在且没被修改，是直接保存路径，否则进行转换
-                    .websiteIconImg("false".equals(websiteIconImgUrl) ? (Assert.isEmpty(websiteIconImg) ? "" : ossClient.upload(websiteIconImg)) : ossClient.normalizePublicUrl(websiteIconImgUrl))
+                    .websiteIconImg(resolveWebsiteIcon(websiteIconImgUrl, websiteIconImg))
                     .defaultAvatarImg(resolveDefaultAvatar(defaultAvatarImgUrl, defaultAvatarImg))
                     .websiteLogoImg(resolveWebsiteLogo(websiteLogoImgUrl, websiteLogoImg))
                     .wechatQrCodeImg("false".equals(wechatQrCodeImgUrl) ? (Assert.isEmpty(wechatQrCodeImg) ? "" : ossClient.upload(wechatQrCodeImg)) : ossClient.normalizePublicUrl(wechatQrCodeImgUrl))
@@ -182,17 +182,35 @@ public class SysConfigController extends BaseController {
         return validateWebsiteLogoUrl(logoUrl);
     }
 
+    private String resolveWebsiteIcon(String iconUrl, MultipartFile iconFile) throws Exception {
+        if (!Assert.isEmpty(iconFile)) {
+            return ossClient.upload(iconFile);
+        }
+        if ("false".equals(iconUrl) || Assert.isEmpty(iconUrl)) {
+            return "";
+        }
+        return validateWebsiteIconUrl(iconUrl);
+    }
+
+    static String validateWebsiteIconUrl(String iconUrl) throws BusinessException {
+        return validateWebsiteImageUrl(iconUrl, "网站图标");
+    }
+
     static String validateWebsiteLogoUrl(String logoUrl) throws BusinessException {
-        String value = logoUrl == null ? "" : logoUrl.trim();
+        return validateWebsiteImageUrl(logoUrl, "Logo");
+    }
+
+    private static String validateWebsiteImageUrl(String imageUrl, String fieldName) throws BusinessException {
+        String value = imageUrl == null ? "" : imageUrl.trim();
         if (Assert.isEmpty(value)) {
             return "";
         }
         if (value.matches(".*[\\s<>\"'].*")) {
-            throw new BusinessException("Logo 链接格式不正确");
+            throw new BusinessException(fieldName + "链接格式不正确");
         }
         if (value.startsWith("/") && !value.startsWith("//")) {
             if (value.contains("..") || value.contains("\\")) {
-                throw new BusinessException("Logo 站内路径格式不正确");
+                throw new BusinessException(fieldName + "站内路径格式不正确");
             }
             return value;
         }
@@ -206,7 +224,7 @@ public class SysConfigController extends BaseController {
         } catch (Exception ignored) {
             // 统一返回业务提示。
         }
-        throw new BusinessException("Logo 链接必须使用 http、https 或站内绝对路径");
+        throw new BusinessException(fieldName + "链接必须使用 http、https 或站内绝对路径");
     }
 
     /**

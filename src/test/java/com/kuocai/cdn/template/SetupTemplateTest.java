@@ -1,6 +1,9 @@
 package com.kuocai.cdn.template;
 
 import org.junit.jupiter.api.Test;
+import org.thymeleaf.context.Context;
+import org.thymeleaf.spring5.SpringTemplateEngine;
+import org.thymeleaf.templateresolver.StringTemplateResolver;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -28,5 +31,19 @@ class SetupTemplateTest {
         assertFalse(html.contains("支付宝支付"));
         assertFalse(html.contains("微信支付"));
         assertFalse(html.contains("代理用户域名上限"));
+    }
+
+    @Test
+    void setupTemplateRendersJavascriptArraysWithoutThymeleafExpressionErrors() throws Exception {
+        String html = new String(Files.readAllBytes(Paths.get(
+                "src/main/resources/templates/admin/setup.html")), StandardCharsets.UTF_8);
+        StringTemplateResolver resolver = new StringTemplateResolver();
+        SpringTemplateEngine engine = new SpringTemplateEngine();
+        engine.setTemplateResolver(resolver);
+
+        String rendered = engine.process(html, new Context());
+
+        assertTrue(rendered.contains("const schemas ="));
+        assertTrue(rendered.contains("const rows=[ ["));
     }
 }

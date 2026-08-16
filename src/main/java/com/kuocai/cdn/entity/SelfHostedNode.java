@@ -52,6 +52,9 @@ public class SelfHostedNode implements Serializable {
     private Long txRateBps;
     private Long cacheBytes;
     private String cacheDiskMount;
+    private String cacheStorageKey;
+    private Integer cacheStorageWriter;
+    private Integer cacheLocalFallback;
     private Integer cacheMaxSizeGb;
     private Integer cacheCleanupEnabled;
     private Integer cacheCleanupAgeDays;

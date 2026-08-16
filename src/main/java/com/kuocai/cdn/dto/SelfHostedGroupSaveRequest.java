@@ -10,6 +10,7 @@ public class SelfHostedGroupSaveRequest {
     private String groupName;
     private String cnameLabel;
     private String coverage;
+    private Integer sharedCacheEnabled;
     private Integer isDefault;
     private String status;
     private String remark;

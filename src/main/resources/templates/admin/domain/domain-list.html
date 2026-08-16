@@ -504,7 +504,7 @@
     <script th:src="@{common/layer/layer.js}"></script>
     <script th:src="@{common/util/reg.js}"></script>
     <script th:src="@{common/custom.js}"></script>
-    <script th:src="@{common/custom_ceo.js(v='20260719-logout-fix')}"></script>
+    <script th:src="@{common/custom_ceo.js(v='20260725-provider-redaction')}"></script>
     <script th:src="@{common/custom_cmo.js}"></script>
     <script th:src="@{common/custom_cto.js(v='20260624-free-package2')}"></script>
 
@@ -524,7 +524,9 @@
         }
 
         function renderDomainFailureReason(row) {
-            if (!row || row.domainStatus !== 'configure_failed') {
+            const filingBlocked = row && row.failureReason ===
+                '该域名目前未通过阿里云备案，请完成阿里云接入备案后再启用加速。';
+            if (!row || (row.domainStatus !== 'configure_failed' && !filingBlocked)) {
                 return '';
             }
             let reason = row.failureReason;
@@ -700,6 +702,13 @@
                         var curStatus = row.domainStatusName;
                         const failureReason = renderDomainFailureReason(row);
                         if (curStatus === '已停用') {
+                            if (row.failureReason ===
+                                '该域名目前未通过阿里云备案，请完成阿里云接入备案后再启用加速。') {
+                                return `
+                                    <span class="badge bg-soft-warning text-warning">备案拦截暂停</span>
+                                    ${failureReason}
+                                `;
+                            }
                             // 将时间字符串转换为时间戳
                             const targetDate = new Date(row.updateTime);
                             // 获取当前时间
@@ -753,7 +762,7 @@
                         let canConfigure = row.domainStatus === 'online' || row.domainStatus === 'offline';
                         let canRetrySelfHosted = String(row.route || '').indexOf('self_hosted') === 0 && row.domainStatus === 'configure_failed';
                         let configButton = canRetrySelfHosted
-                            ? `<button type="button" class="btn btn-white btn-sm" onclick="retrySelfHostedDomain('${row.id}', this)">
+                            ? `<button type="button" class="btn btn-white btn-sm" onclick="retryDomainConfiguration('${row.id}', this)">
                                     <i class="bi-arrow-repeat"></i> 重试配置
                                </button>`
                             : canConfigure
@@ -764,7 +773,7 @@
                                     <i class="bi-hourglass-split"></i> 配置中
                                </button>`;
                         let configMenu = canRetrySelfHosted
-                            ? `<button type="button" class="dropdown-item" onclick="retrySelfHostedDomain('${row.id}', this)">
+                            ? `<button type="button" class="dropdown-item" onclick="retryDomainConfiguration('${row.id}', this)">
                                     <i class="bi-arrow-repeat dropdown-item-icon"></i> 重试配置
                                </button>`
                             : canConfigure

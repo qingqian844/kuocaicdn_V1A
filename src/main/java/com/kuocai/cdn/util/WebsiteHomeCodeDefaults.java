@@ -23,10 +23,6 @@ public class WebsiteHomeCodeDefaults {
     private static String defaultHtml(WebsiteBaseConfigVo config) {
         String name = text(config == null ? null : config.getWebsiteName(), "括彩云");
         String intro = text(config == null ? null : config.getWebsiteAnnouncement(), "企业级智能 CDN 服务平台，提供国内外内容分发、加速、防护与智能调度服务。");
-        String inviteReward = number(config == null ? null : config.getInviteRewardGb(), "100");
-        String invitedReward = number(config == null ? null : config.getInvitedRewardGb(), "100");
-        String monthGift = number(config == null ? null : config.getMonthGiftGb(), "100");
-
         return ""
                 + "<section class=\"home-hero\">\n"
                 + "  <div class=\"container\">\n"
@@ -36,17 +32,8 @@ public class WebsiteHomeCodeDefaults {
                 + "      <p>" + escape(intro) + "</p>\n"
                 + "      <div class=\"home-actions\">\n"
                 + "        <a class=\"btn btn-light btn-lg\" href=\"/dashboard\">立即使用</a>\n"
-                + "        <a class=\"btn btn-outline-light btn-lg\" href=\"#Pricing\">查看套餐</a>\n"
+                + "        <a class=\"btn btn-outline-light btn-lg\" href=\"#Pricing\">查看计费</a>\n"
                 + "      </div>\n"
-                + "    </div>\n"
-                + "  </div>\n"
-                + "</section>\n\n"
-                + "<section class=\"home-rewards\">\n"
-                + "  <div class=\"container\">\n"
-                + "    <div class=\"row g-3\">\n"
-                + "      <div class=\"col-md-4\"><div class=\"home-stat\"><strong>" + escape(inviteReward) + "G</strong><span>邀请注册奖励</span></div></div>\n"
-                + "      <div class=\"col-md-4\"><div class=\"home-stat\"><strong>" + escape(invitedReward) + "G</strong><span>被邀请人奖励</span></div></div>\n"
-                + "      <div class=\"col-md-4\"><div class=\"home-stat\"><strong>" + escape(monthGift) + "G</strong><span>实名认证每月赠送</span></div></div>\n"
                 + "    </div>\n"
                 + "  </div>\n"
                 + "</section>\n\n"
@@ -67,9 +54,9 @@ public class WebsiteHomeCodeDefaults {
                 + "<section id=\"Pricing\" class=\"home-pricing\">\n"
                 + "  <div class=\"container\">\n"
                 + "    <div class=\"home-pricing-box\">\n"
-                + "      <h2>灵活套餐，按需购买</h2>\n"
-                + "      <p>可以在后台产品管理维护套餐，也可以直接修改这里的展示文案和按钮链接。</p>\n"
-                + "      <a class=\"btn btn-primary btn-lg\" href=\"/hot\">查看热门套餐</a>\n"
+                + "      <h2>按量计费，余额结算</h2>\n"
+                + "      <p>根据实际流量生成账单，由账户余额自动结算。</p>\n"
+                + "      <a class=\"btn btn-primary btn-lg\" href=\"/product_price\">查看计费规则</a>\n"
                 + "    </div>\n"
                 + "  </div>\n"
                 + "</section>\n\n"
@@ -90,10 +77,6 @@ public class WebsiteHomeCodeDefaults {
                 + ".home-hero h1 { color: #fff; font-size: 52px; font-weight: 800; margin-bottom: 22px; }\n"
                 + ".home-hero p { font-size: 20px; line-height: 1.8; opacity: .94; margin-bottom: 32px; }\n"
                 + ".home-actions { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; }\n"
-                + ".home-rewards { margin-top: -42px; position: relative; z-index: 2; }\n"
-                + ".home-stat { height: 128px; border-radius: 14px; background: #fff; box-shadow: 0 14px 34px rgba(19,33,68,.12); display: flex; flex-direction: column; align-items: center; justify-content: center; }\n"
-                + ".home-stat strong { color: #156ff7; font-size: 34px; line-height: 1; margin-bottom: 10px; }\n"
-                + ".home-stat span { color: #5f6b7a; font-weight: 600; }\n"
                 + ".home-section { padding: 84px 0; }\n"
                 + ".home-section-title { max-width: 680px; margin: 0 auto 36px; text-align: center; }\n"
                 + ".home-section-title h2, .home-pricing-box h2, .home-final h2 { color: #132144; font-size: 34px; font-weight: 800; }\n"
@@ -122,10 +105,6 @@ public class WebsiteHomeCodeDefaults {
 
     private static String text(String value, String fallback) {
         return value == null || value.trim().isEmpty() ? fallback : value.trim();
-    }
-
-    private static String number(Integer value, String fallback) {
-        return value == null ? fallback : String.valueOf(value);
     }
 
     private static String escape(String value) {

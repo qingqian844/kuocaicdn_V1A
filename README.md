@@ -4,7 +4,7 @@ KuocaiCDN Open Source Edition is a Spring Boot based CDN management platform for
 
 括彩 CDN 开源版是一套基于 Spring Boot 的 CDN 管理系统，适合需要自建 CDN 管理平台的企业、服务商和技术团队使用。系统可用于统一管理 CDN 域名、厂商账号、证书、源站配置、缓存规则、流量统计和余额计费。
 
-当前版本：`K2.1.4.0`，详细变更见 [CHANGELOG.md](CHANGELOG.md)。
+当前版本：`K2.2.1.0`，详细变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 界面截图 / Screenshots
 
@@ -25,14 +25,14 @@ KuocaiCDN Open Source Edition is a Spring Boot based CDN management platform for
 ---
 官网：[https://www.kuocai.net/](https://www.kuocai.net/) 
 
-## K2.1.4.0 更新重点
+## K2.2.1.0 更新重点
 
-- 增加中国大陆、境外和全球三类区域线路配置，并支持多 CDN 线路组、优先级和负载权重分配。
-- 自建 CDN 增加 DNS 分片与流量均衡、节点实时/历史监控、缓存磁盘管理和 TCP/UDP 端口转发。
-- 腾讯云 EdgeOne 增加回源 Host、Referer 白名单和配置失败原因展示。
-- 修复域名状态同步，节点 Agent 更新配置时无需重启进程。
-- 支持默认用户头像、自定义后台访问路径、一键部署和首次初始化向导。
-- 保持开源边界：不引入商业授权、在线支付、代理分销、流量包、EdgeOne 付费额度或厂商多账号绑定。
+- 自建 CDN 支持将 OSSFS 挂载目录作为共享缓存盘，并支持节点组缓存去重、指定唯一写入节点和故障持久回退。
+- 接入自建 CDN 真实流量、请求数、命中率、回源量和状态码统计，按 CDN 线路分别记录增量并进行按量计费。
+- 自建 CDN 增加单域名攻击熔断和阿里云中国大陆备案合规自动暂停，避免异常域名拖累同节点其他业务。
+- TCP/UDP 端口转发支持 PROXY Protocol；修复大文件、Range 请求、精确路径缓存、强制 HTTPS 和共享缓存回源环路。
+- 修复无效域名阻断全站统计、用户域名 ID 精度、EdgeOne 域名验证循环响应、图片上传访问及节点重装状态误判。
+- 保持开源边界：不引入商业授权、在线支付、代理分销、流量包、活动奖励、EdgeOne 付费额度或厂商多账号绑定。
 
 ## 中文说明
 
@@ -135,7 +135,7 @@ deploy/
 ├── caddy/
 ├── env/
 ├── packages/
-│   └── KuocaiCDN-K2.1.4.0.jar
+│   └── KuocaiCDN-K2.2.1.0.jar
 ├── scripts/
 └── sql/
 ```

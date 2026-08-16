@@ -5,6 +5,9 @@ import lombok.Data;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.mapping.Document;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 @Data
 @Document(collection = "flow_billing_logic")
 public class FlowBillingLogic {
@@ -12,6 +15,7 @@ public class FlowBillingLogic {
     public FlowBillingLogic() {
         this.promise = "pending";
         this.summary = 0L;
+        this.routeSummaries = new LinkedHashMap<>();
         this.createTime = KuocaiDateUtil.getCurrentTime();
         this.updateTime = this.createTime;
     }
@@ -21,6 +25,7 @@ public class FlowBillingLogic {
     private Long userId;
     private String domains;
     private Long summary;
+    private Map<String, Long> routeSummaries;
     private String time;
     /**
      * 任务状态 promise

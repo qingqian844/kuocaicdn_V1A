@@ -5,7 +5,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class OssClientTest {
 
@@ -31,5 +33,13 @@ class OssClientTest {
     @Test
     void rejectsPathTraversalObjectName() {
         assertNull(ossClient.extractObjectName("../secret.key"));
+    }
+
+    @Test
+    void onlyAllowsImageExtensionsForPublicServing() {
+        assertTrue(ossClient.isPublicImageObjectName("logo.png"));
+        assertTrue(ossClient.isPublicImageObjectName("logo.svg"));
+        assertFalse(ossClient.isPublicImageObjectName("report.pdf"));
+        assertFalse(ossClient.isPublicImageObjectName("../logo.png"));
     }
 }

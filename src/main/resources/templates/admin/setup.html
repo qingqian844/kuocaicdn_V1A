@@ -215,10 +215,10 @@
     const stepNames = ['环境诊断', '管理员账号', '网站域名', 'HTTPS 配置', '网站信息', 'DNS 服务', '可选服务', '完成初始化'];
     const moduleNames = {dns: '腾讯云 DNSPod', email: '邮件服务', sms: '短信服务', realname: '支付宝实名认证'};
     const schemas = {
-        dns: [['primaryDomain','主域名'],['domainTtl','DNS TTL'],['selectDns','DNS 类型'],['secretId','SecretId','password'],['secretKey','SecretKey','password']],
-        email: [['smtpServer','SMTP 服务器'],['serverPort','SMTP 端口','number'],['senderMailbox','发件邮箱'],['senderTitle','发件人名称'],['authorizationPassword','邮箱授权密码','password']],
-        sms: [['sdkAppId','腾讯云短信应用 ID','number'],['secretId','SecretId','password'],['secretKey','SecretKey','password'],['smsSign','短信签名']],
-        realname: [['appIdAlipay','支付宝 APPID'],['privateKeyAlipay','应用私钥','textarea'],['publicKeyAlipay','支付宝公钥','textarea'],['alipayCertificationUrl','认证完成跳转地址'],['gatewayUrlAlipay','网关地址']]
+        dns: [ ['primaryDomain','主域名'],['domainTtl','DNS TTL'],['selectDns','DNS 类型'],['secretId','SecretId','password'],['secretKey','SecretKey','password']],
+        email: [ ['smtpServer','SMTP 服务器'],['serverPort','SMTP 端口','number'],['senderMailbox','发件邮箱'],['senderTitle','发件人名称'],['authorizationPassword','邮箱授权密码','password']],
+        sms: [ ['sdkAppId','腾讯云短信应用 ID','number'],['secretId','SecretId','password'],['secretKey','SecretKey','password'],['smsSign','短信签名']],
+        realname: [ ['appIdAlipay','支付宝 APPID'],['privateKeyAlipay','应用私钥','textarea'],['publicKeyAlipay','支付宝公钥','textarea'],['alipayCertificationUrl','认证完成跳转地址'],['gatewayUrlAlipay','网关地址']]
     };
     let statusData = null;
     let activeStep = 1;
@@ -367,7 +367,7 @@
         if (!statusData) return;
         const state=statusData.installation || {}, diagnostics=statusData.diagnostics || {};
         const allServices=Object.values(diagnostics).every(item=>item.ok);
-        const rows=[['运行依赖',allServices],['管理员账号',state.adminConfigured],['域名解析',state.domainVerified],['HTTPS 访问',state.proxyConfigured],['网站基础配置',state.websiteConfigured]];
+        const rows=[ ['运行依赖',allServices],['管理员账号',state.adminConfigured],['域名解析',state.domainVerified],['HTTPS 访问',state.proxyConfigured],['网站基础配置',state.websiteConfigured]];
         document.getElementById('review').innerHTML=rows.map(([name,ok])=>`<div class="review-row"><span>${name}</span><span class="badge ${ok?'ok':'fail'}">${ok?'已完成':'未完成'}</span></div>`).join('');
         const complete=rows.every(row=>row[1]); document.getElementById('completeBtn').disabled=!complete;
     }

@@ -27,6 +27,9 @@ class DeploymentBundleTest {
         assertTrue(installer.contains("SCHEMA_IMPORT_MARKER"));
         assertTrue(installer.contains("created_by_installer"));
         assertTrue(installer.contains("历史数据库没有首次安装状态"));
+        assertFalse(installer.contains("license.key"));
+        assertFalse(installer.contains("license-public.pem"));
+        assertFalse(installer.contains("LICENSE_VERIFY_PUBLIC_KEY"));
     }
 
     @Test
@@ -37,6 +40,7 @@ class DeploymentBundleTest {
 
         assertFalse(compose.contains(":latest"));
         assertEquals("eclipse-temurin:8-jre-jammy", services.get("app").get("image"));
+        assertEquals("/app", services.get("app").get("working_dir"));
         assertEquals("caddy:2.8.4-alpine", services.get("caddy").get("image"));
         assertEquals("mysql:8.0.40", services.get("mysql").get("image"));
         assertEquals("minio/minio:RELEASE.2024-06-13T22-53-53Z", services.get("minio").get("image"));

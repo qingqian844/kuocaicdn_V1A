@@ -462,13 +462,13 @@
                             <div class="mb-3">
                                 <label class="form-label">状态</label>
                                 <div class="form-check form-switch">
-                                    <input type="checkbox" class="form-check-input" id="force_redirect_status" th:checked="${domainConfig.get('force_redirect') != null && domainConfig.get('force_redirect').get('redirectType') == 'https'}" onchange="toggleRedirectCodeSelect()">
-                                    <label class="form-check-label" for="force_redirect_status" th:text="${domainConfig.get('force_redirect') != null && domainConfig.get('force_redirect').get('redirectType') == 'https' ? '已开启' : '已关闭'}">强制跳转</label>
+                                    <input type="checkbox" class="form-check-input" id="force_redirect_status" th:checked="${domainConfig.get('force_redirect') != null && domainConfig.get('force_redirect').get('status') == 'on'}" onchange="toggleRedirectCodeSelect()">
+                                    <label class="form-check-label" for="force_redirect_status" th:text="${domainConfig.get('force_redirect') != null && domainConfig.get('force_redirect').get('status') == 'on' ? '已开启' : '已关闭'}">强制跳转</label>
                                 </div>
                             </div>
                         </div>
                     </div>
-                    <div class="row" id="forcedToJumpCode" th:style="${domainConfig.get('force_redirect') != null && domainConfig.get('force_redirect').get('redirectType') == 'https' ? '' : 'display: none'}">
+                    <div class="row" id="forcedToJumpCode" th:style="${domainConfig.get('force_redirect') != null && domainConfig.get('force_redirect').get('status') == 'on' ? '' : 'display: none'}">
                         <div class="col-sm-12">
                             <div class="mb-3">
                                 <label for="forcedToJumpCodeSelect" class="form-label">跳转状态码</label>
@@ -619,7 +619,7 @@
     <script th:src="@{common/layer/layer.js}"></script>
     <script th:src="@{common/util/reg.js}"></script>
     <script th:src="@{common/custom.js}"></script>
-    <script th:src="@{common/custom_ceo.js(v='20260719-logout-fix')}"></script>
+    <script th:src="@{common/custom_ceo.js(v='20260725-provider-redaction')}"></script>
     <script th:src="@{common/custom_cmo.js}"></script>
     <script th:src="@{common/custom_cto.js(v='20260624-cert-fix')}"></script>
 

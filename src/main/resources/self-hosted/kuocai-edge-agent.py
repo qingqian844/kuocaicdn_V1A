@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 import hashlib
+import glob
 import ipaddress
 import json
 import os
+import pwd
 import re
+import signal
 import shutil
 import sqlite3
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -15,6 +19,7 @@ import urllib.request
 import urllib.parse
 
 CONFIG_FILE = "/etc/kuocai-edge/agent.json"
+AGENT_VERSION = "1.5.12"
 RELEASE_ROOT = "/etc/kuocai-edge/releases"
 ACTIVE_LINK = "/etc/nginx/kuocai-edge"
 STREAM_ACTIVE_LINK = "/etc/nginx/kuocai-edge-stream"
@@ -23,6 +28,7 @@ CACHE_POLICY_FILE = "/etc/kuocai-edge/cache-policy.json"
 CACHE_ACCESS_DB = "/var/lib/kuocai-edge/cache-access.sqlite3"
 CACHE_ACCESS_LOG = "/var/log/nginx/kuocai-edge-access.log"
 CACHE_CLEANUP_INTERVAL_SECONDS = 600
+STATISTICS_READ_LIMIT = 4 * 1024 * 1024
 _CPU_SAMPLE = None
 _LAST_CACHE_CLEANUP = 0
 
@@ -51,8 +57,20 @@ def cache_directory_for_mount(mount):
     return DEFAULT_CACHE_DIR if mount == "/" else mount + "/kuocai-cdn-cache"
 
 
+MAX_REPORTED_BYTES = (1 << 63) - 1
+
+
+def reported_bytes(value):
+    return min(max(int(value or 0), 0), MAX_REPORTED_BYTES)
+
+
 def detected_disks():
-    supported = {"ext2", "ext3", "ext4", "xfs", "btrfs", "f2fs", "jfs", "reiserfs", "zfs"}
+    supported = {
+        "ext2", "ext3", "ext4", "xfs", "btrfs", "f2fs", "jfs", "reiserfs", "zfs",
+        # OSSFS is explicitly supported for operators that choose an OSS-backed cache directory.
+        # Other FUSE file systems stay excluded until their cache semantics are verified.
+        "fuse.ossfs",
+    }
     mounts = []
     try:
         with open("/proc/self/mounts", "r", encoding="utf-8") as stream:
@@ -70,8 +88,10 @@ def detected_disks():
                     "device": device[:255],
                     "mountPath": mount,
                     "fsType": fields[2][:64],
-                    "totalBytes": int(usage.total),
-                    "availableBytes": int(usage.free),
+                    # Some FUSE drivers expose unsigned 64-bit sentinel capacities. Clamp these
+                    # fields so the Java heartbeat DTO can deserialize them as signed Long values.
+                    "totalBytes": reported_bytes(usage.total),
+                    "availableBytes": reported_bytes(usage.free),
                     "usedPercent": round(usage.used * 100.0 / usage.total, 2) if usage.total else 0,
                     "writable": "rw" in mount_options and bool(os.access(mount, os.W_OK)),
                 })
@@ -82,7 +102,8 @@ def detected_disks():
             usage = shutil.disk_usage("/")
             mounts.append({
                 "device": "rootfs", "mountPath": "/", "fsType": "unknown",
-                "totalBytes": int(usage.total), "availableBytes": int(usage.free),
+                "totalBytes": reported_bytes(usage.total),
+                "availableBytes": reported_bytes(usage.free),
                 "usedPercent": round(usage.used * 100.0 / usage.total, 2) if usage.total else 0,
                 "writable": bool(os.access("/", os.W_OK)),
             })
@@ -285,36 +306,56 @@ def ttl_seconds(rule):
 
 
 def safe_path(value):
-    value = nginx_quote(value.strip())
-    if not value.startswith("/") or any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~/%" for ch in value):
+    value = urllib.parse.unquote(str(value or "").strip(), errors="strict")
+    if (not value.startswith("/") or len(value) > 2048
+            or any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~/% " for ch in value)):
         raise ValueError("unsafe cache path")
-    return value
+    # Nginx matches locations against the normalized (percent-decoded) URI. Quote the
+    # decoded path so exact cache rules also work for filenames containing spaces.
+    return nginx_string(value)
 
 
-def cache_key_line(config):
+def cache_key_line(config, include_slice=False):
     config = config or {}
     if config.get("_querySuffixVariable"):
-        return "        proxy_cache_key $scheme$proxy_host$uri%s;" % config.get("_querySuffixVariable")
-    mode = str(config.get("url_parameter_type") or config.get("urlParameterType") or "")
-    values = str(config.get("url_parameter_value") or config.get("urlParameterValue") or "")
-    if not mode:
-        ignore = config.get("ignoreQueryString") or {}
-        if normalize_switch(ignore.get("enable")) == "on":
-            mode = "reserve_params" if ignore.get("type") == "allow" else "del_params"
-            values = str(ignore.get("hashKeyArgs") or "")
-    if mode == "ignore_url_params":
-        return "        proxy_cache_key $scheme$proxy_host$uri;"
-    if mode == "reserve_params":
-        parameters = []
-        for value in re.split(r"[,;，；]", values):
-            value = value.strip()
-            if value and re.match(r"^[A-Za-z0-9_-]{1,64}$", value):
-                parameters.append("%s=$arg_%s" % (value, value))
-        suffix = "&".join(parameters)
-        return "        proxy_cache_key %s;" % nginx_string("$scheme$proxy_host$uri?" + suffix)
-    # Nginx cannot safely remove arbitrary unknown parameters without Lua/njs.
-    # Keep the full query string for del_params so different resources never share a cache entry.
-    return "        proxy_cache_key $scheme$proxy_host$uri$is_args$args;"
+        key = "$scheme$proxy_host$uri%s" % config.get("_querySuffixVariable")
+        quoted = False
+    else:
+        mode = str(config.get("url_parameter_type") or config.get("urlParameterType") or "")
+        values = str(config.get("url_parameter_value") or config.get("urlParameterValue") or "")
+        if not mode:
+            ignore = config.get("ignoreQueryString") or {}
+            if normalize_switch(ignore.get("enable")) == "on":
+                mode = "reserve_params" if ignore.get("type") == "allow" else "del_params"
+                values = str(ignore.get("hashKeyArgs") or "")
+        if mode == "ignore_url_params":
+            key = "$scheme$proxy_host$uri"
+            quoted = False
+        elif mode == "reserve_params":
+            parameters = []
+            for value in re.split(r"[,;，；]", values):
+                value = value.strip()
+                if value and re.match(r"^[A-Za-z0-9_-]{1,64}$", value):
+                    parameters.append("%s=$arg_%s" % (value, value))
+            suffix = "&".join(parameters)
+            key = "$scheme$proxy_host$uri?" + suffix
+            quoted = True
+        else:
+            # Nginx cannot safely remove arbitrary unknown parameters without Lua/njs.
+            # Keep the full query string for del_params so different resources never share a cache entry.
+            key = "$scheme$proxy_host$uri$is_args$args"
+            quoted = False
+    if include_slice:
+        key += "$slice_range"
+    return "        proxy_cache_key %s;" % (nginx_string(key) if quoted else key)
+
+
+def cache_slice_size_mb(cache_settings):
+    try:
+        size = int(cache_settings.get("sliceSizeMb") or cache_settings.get("slice_size_mb") or 0)
+    except (TypeError, ValueError):
+        return 0
+    return max(0, min(size, 64))
 
 
 def query_filter_maps(cache, name):
@@ -400,12 +441,20 @@ def response_header_lines(advanced):
     return result
 
 
+def ignores_origin_cache_headers(cache_settings):
+    for key in ("follow_origin", "followOrigin"):
+        if key in cache_settings and cache_settings.get(key) is not None:
+            return normalize_switch(cache_settings.get(key), "off") == "off"
+    return False
+
+
 def proxy_location(selector, ttl, origin, origin_host, error_rules, options, cache_rule=None):
     origin_config = options.get("origin") or {}
     timeout = max(1, min(int(origin_config.get("originReceiveTimeout") or 30), 300))
     cache_settings = dict(options.get("cache") or {})
     if cache_rule:
         cache_settings.update(cache_rule)
+    slice_size_mb = cache_slice_size_mb(cache_settings) if ttl > 0 else 0
     lines = ["    location %s {" % selector,
              "        proxy_set_header Host %s;" % origin_host,
              "        proxy_set_header X-Real-IP $remote_addr;",
@@ -416,22 +465,42 @@ def proxy_location(selector, ttl, origin, origin_host, error_rules, options, cac
              "        proxy_read_timeout %ds;" % timeout,
              "        proxy_send_timeout %ds;" % timeout,
              "        proxy_cache %s;" % options.get("cacheZone", "kuocai_edge_cache"),
-             cache_key_line(cache_settings)]
+             cache_key_line(cache_settings, slice_size_mb > 0)]
     lines.extend(origin_header_lines(origin_config))
     lines.extend(rewrite_lines(origin_config))
     if normalize_switch(origin_config.get("rangeStatus"), "on") == "on":
         lines.append("        proxy_force_ranges on;")
-    if normalize_switch(origin_config.get("etagStatus")) == "on":
-        lines.append("        proxy_cache_revalidate on;")
     if origin.startswith("https://"):
         lines.extend(["        proxy_ssl_server_name on;", "        proxy_ssl_name %s;" % origin_host])
     if normalize_switch(origin_config.get("followRedirectStatus")) == "on":
         lines.extend(["        proxy_intercept_errors on;",
                       "        error_page 301 302 307 308 = @kuocai_follow_redirect_1;"])
     if ttl <= 0:
-        lines.extend(["        proxy_cache_bypass 1;", "        proxy_no_cache 1;"])
+        lines.extend([
+            "        proxy_cache_bypass 1;",
+            "        proxy_no_cache 1;",
+            "        proxy_set_header Range $http_range;",
+        ])
     else:
+        lines.extend([
+            # Cache directories may be backed by OSSFS/FUSE. Nginx sendfile can
+            # stall large cached responses on those filesystems after only the
+            # initial output buffers have been sent.
+            "        sendfile off;",
+            "        proxy_cache_lock on;",
+            "        proxy_cache_lock_timeout 300s;",
+            "        proxy_cache_lock_age 300s;",
+            "        proxy_cache_use_stale error timeout invalid_header updating http_500 http_502 http_503 http_504;",
+            "        proxy_cache_revalidate on;",
+        ])
+        if slice_size_mb > 0:
+            lines.extend([
+                "        slice %dm;" % slice_size_mb,
+                "        proxy_set_header Range $slice_range;",
+            ])
         lines.append("        proxy_cache_valid 200 206 %ds;" % ttl)
+        if ignores_origin_cache_headers(cache_settings):
+            lines.append("        proxy_ignore_headers X-Accel-Expires Expires Cache-Control;")
     for rule in error_rules:
         code = int(rule.get("code") or 0)
         error_ttl = max(0, min(int(rule.get("ttl") or 0), 31536000))
@@ -448,13 +517,16 @@ def cache_locations(cache, origin, origin_host, options):
     rules = cache.get("cacheRules") or cache.get("cache_rules") or []
     error_rules = cache.get("errorCodeCache") or cache.get("error_code_cache") or []
     default_ttl = max(0, min(int(cache.get("defaultTtl", 3600)), 31536000))
+    default_rule = None
     locations = []
     for rule in sorted(rules, key=lambda item: int(item.get("priority") or 0), reverse=True):
         match_type = rule.get("match_type") or rule.get("matchType")
         values = str(rule.get("match_value") or rule.get("matchValue") or "").replace(",", ";").split(";")
         ttl = ttl_seconds(rule)
         if match_type == "all":
-            default_ttl = ttl
+            if default_rule is None:
+                default_ttl = ttl
+                default_rule = rule
         elif match_type == "file_extension":
             extensions = [value.strip().lstrip(".") for value in values if value.strip().lstrip(".").isalnum()]
             if extensions:
@@ -462,13 +534,20 @@ def cache_locations(cache, origin, origin_host, options):
         elif match_type == "catalog":
             for value in values:
                 if value.strip():
-                    locations.extend(proxy_location("^~ " + safe_path(value), ttl, origin, origin_host, error_rules, options, rule))
+                    if urllib.parse.unquote(value.strip(), errors="strict") == "/":
+                        if default_rule is None:
+                            default_ttl = ttl
+                            default_rule = rule
+                    else:
+                        locations.extend(proxy_location("^~ " + safe_path(value), ttl, origin,
+                                                        origin_host, error_rules, options, rule))
         elif match_type in ("full_path", "home_page"):
             paths = ["/"] if match_type == "home_page" else values
             for value in paths:
                 if value.strip() and "*" not in value:
                     locations.extend(proxy_location("= " + safe_path(value), ttl, origin, origin_host, error_rules, options, rule))
-    locations.extend(proxy_location("/", default_ttl, origin, origin_host, error_rules, options))
+    locations.extend(proxy_location("/", default_ttl, origin, origin_host, error_rules,
+                                    options, default_rule))
     return locations
 
 
@@ -577,6 +656,50 @@ def advanced_server_lines(advanced):
     return lines
 
 
+def attack_protection_settings(advanced):
+    source = advanced.get("attackProtection") or advanced.get("attack_protection") or {}
+    try:
+        request_rate = int(source.get("requestRate") or source.get("request_rate") or 1000)
+        burst = int(source.get("burst") or 2000)
+        max_connections = int(source.get("maxConnections")
+                              or source.get("max_connections") or 300)
+    except (TypeError, ValueError):
+        request_rate, burst, max_connections = 1000, 2000, 300
+    return {
+        "enabled": normalize_switch(source.get("status"), "on") == "on",
+        "requestRate": max(10, min(request_rate, 100000)),
+        "burst": max(1, min(burst, 1000000)),
+        "maxConnections": max(10, min(max_connections, 100000)),
+    }
+
+
+def attack_protection_zone_lines(name, settings):
+    if not settings["enabled"]:
+        return []
+    return [
+        "limit_req_zone $server_name zone=kuocai_attack_req_%s:64k rate=%dr/s;"
+        % (name, settings["requestRate"]),
+        "limit_conn_zone $server_name zone=kuocai_attack_conn_%s:64k;" % name,
+    ]
+
+
+def attack_protection_server_lines(name, settings):
+    if not settings["enabled"]:
+        return []
+    return [
+        "    limit_req zone=kuocai_attack_req_%s burst=%d nodelay;"
+        % (name, settings["burst"]),
+        "    limit_req_status 429;",
+        "    limit_conn kuocai_attack_conn_%s %d;"
+        % (name, settings["maxConnections"]),
+        "    limit_conn_status 429;",
+        "    client_header_timeout 10s;",
+        "    client_body_timeout 10s;",
+        "    send_timeout 30s;",
+        "    reset_timedout_connection on;",
+    ]
+
+
 def flexible_origin_locations(domain, origin_config, cache, origin_host, options, protocol_override=None):
     locations = []
     error_rules = cache.get("errorCodeCache") or cache.get("error_code_cache") or []
@@ -651,7 +774,7 @@ def tls_protocols(value):
     return protocols or ["TLSv1.2", "TLSv1.3"]
 
 
-def server_common(domain_name, origin_host, domain, origin_config, cache, access,
+def server_common(name, domain_name, origin_host, domain, origin_config, cache, access,
                   advanced, origin, protocol_override=None, cache_zone="kuocai_edge_cache"):
     options = {"origin": origin_config, "cache": cache, "advanced": advanced,
                "cacheZone": cache_zone}
@@ -662,13 +785,72 @@ def server_common(domain_name, origin_host, domain, origin_config, cache, access
     locations.extend(follow_redirect_location(origin_host, origin_config))
     common = ["    server_name %s;" % domain_name,
               "    access_log /var/log/nginx/kuocai-edge-access.log kuocai_edge;"]
+    common.extend(attack_protection_server_lines(name, attack_protection_settings(advanced)))
     common.extend(access_server_lines(access))
     common.extend(advanced_server_lines(advanced))
     common.extend(locations)
     return common
 
 
+ICP_BLOCK_PAGE = (
+    '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
+    '<meta name="viewport" content="width=device-width,initial-scale=1">'
+    '<title>域名备案提示</title></head>'
+    '<body style="margin:0;background:#f7f8fa;color:#1f2937;font-family:Arial,Microsoft YaHei,sans-serif;">'
+    '<main style="max-width:680px;margin:12vh auto;padding:48px;background:#fff;border:1px solid #e5e7eb;'
+    'border-radius:16px;box-shadow:0 12px 36px rgba(15,23,42,.08);">'
+    '<div style="font-size:42px;margin-bottom:20px;">&#9888;</div>'
+    '<h1 style="font-size:26px;margin:0 0 18px;">该域名已暂停加速</h1>'
+    '<p style="font-size:17px;line-height:1.8;margin:0;">该域名目前未通过阿里云备案，'
+    '请完成阿里云接入备案后再启用加速。</p>'
+    '</main></body></html>'
+)
+
+
+def write_icp_blocked_domain_config(release_dir, domain):
+    name = safe_name(domain["domainName"])
+    domain_name = nginx_quote(domain["domainName"])
+    listeners = ["    listen 80;"]
+    if int(domain.get("ipv6Enabled") or 0) == 1:
+        listeners.append("    listen [::]:80;")
+    common = [
+        "    server_name %s;" % domain_name,
+        "    default_type text/html;",
+        "    charset utf-8;",
+        '    add_header Cache-Control "no-store" always;',
+        "    return 451 %s;" % nginx_string(ICP_BLOCK_PAGE),
+    ]
+    blocks = ["server {", *listeners, *common, "}"]
+    if int(domain.get("httpsEnabled") or 0) == 1:
+        certificate = domain.get("certificate") or ""
+        private_key = domain.get("privateKey") or ""
+        if certificate and private_key:
+            cert_path = os.path.join(release_dir, name + ".crt")
+            key_path = os.path.join(release_dir, name + ".key")
+            with open(cert_path, "w", encoding="utf-8") as stream:
+                stream.write(certificate)
+            with open(key_path, "w", encoding="utf-8") as stream:
+                stream.write(private_key)
+            os.chmod(key_path, 0o600)
+            https_listeners = ["    listen 443 ssl;"]
+            if int(domain.get("ipv6Enabled") or 0) == 1:
+                https_listeners.append("    listen [::]:443 ssl;")
+            blocks.extend([
+                "server {",
+                *https_listeners,
+                "    ssl_certificate %s;" % cert_path,
+                "    ssl_certificate_key %s;" % key_path,
+                *common,
+                "}",
+            ])
+    with open(os.path.join(release_dir, name + ".conf"), "w", encoding="utf-8") as stream:
+        stream.write("\n".join(blocks) + "\n")
+
+
 def write_domain_config(release_dir, domain, cache_zone="kuocai_edge_cache"):
+    if domain.get("icpBlocked") is True:
+        write_icp_blocked_domain_config(release_dir, domain)
+        return
     name = safe_name(domain["domainName"])
     domain_name = nginx_quote(domain["domainName"])
     origin_host = nginx_quote(domain.get("originHost") or domain_name)
@@ -678,6 +860,8 @@ def write_domain_config(release_dir, domain, cache_zone="kuocai_edge_cache"):
     advanced = json_config(domain.get("advancedConfigJson"))
     https_config = json_config(domain.get("httpsConfigJson"))
     query_maps = query_filter_maps(cache, name)
+    attack_settings = attack_protection_settings(advanced)
+    attack_zones = attack_protection_zone_lines(name, attack_settings)
     follows_request = str(domain.get("originProtocol") or "http").lower() == "follow"
     upstream, http_origin = origin_upstream(domain, name + "_http" if follows_request else name,
                                             origin_config, "http" if follows_request else None)
@@ -685,12 +869,13 @@ def write_domain_config(release_dir, domain, cache_zone="kuocai_edge_cache"):
     if follows_request and int(domain.get("httpsEnabled") or 0) == 1:
         https_upstream, https_origin = origin_upstream(domain, name + "_https", origin_config, "https")
         upstream.extend([""] + https_upstream)
-    http_common = server_common(domain_name, origin_host, domain, origin_config, cache,
+    http_common = server_common(name, domain_name, origin_host, domain, origin_config, cache,
                                 access, advanced, http_origin, "http", cache_zone)
     http_listeners = ["    listen 80;"]
     if int(domain.get("ipv6Enabled") or 0) == 1:
         http_listeners.append("    listen [::]:80;")
-    blocks = [*query_maps, "", *upstream, "", "server {", *http_listeners, *http_common, "}"]
+    blocks = [*query_maps, *attack_zones, "", *upstream, "",
+              "server {", *http_listeners, *http_common, "}"]
     if int(domain.get("httpsEnabled") or 0) == 1:
         certificate = domain.get("certificate") or ""
         private_key = domain.get("privateKey") or ""
@@ -709,12 +894,14 @@ def write_domain_config(release_dir, domain, cache_zone="kuocai_edge_cache"):
                 redirect_code = 301
             blocks = [
                 *query_maps,
+                *attack_zones,
                 "",
                 *upstream,
                 "",
                 "server {",
                 *http_listeners,
                 "    server_name %s;" % domain_name,
+                *attack_protection_server_lines(name, attack_settings),
                 "    return %d https://$host$request_uri;" % redirect_code,
                 "}",
             ]
@@ -731,7 +918,7 @@ def write_domain_config(release_dir, domain, cache_zone="kuocai_edge_cache"):
         ]
         if normalize_switch(https_config.get("ocspStaplingStatus")) == "on":
             ssl_lines.extend(["    ssl_stapling on;", "    ssl_stapling_verify on;"])
-        https_common = server_common(domain_name, origin_host, domain, origin_config, cache,
+        https_common = server_common(name, domain_name, origin_host, domain, origin_config, cache,
                                      access, advanced, https_origin, "https", cache_zone)
         blocks.extend([
             "server {",
@@ -765,8 +952,12 @@ def write_port_forward_config(release_dir, rule):
         listen += " udp reuseport"
     lines.extend([listen + ";",
                   "    proxy_connect_timeout 10s;",
-                  "    proxy_timeout 1h;",
-                  "    proxy_pass %s;" % upstream_name,
+                  "    proxy_timeout 1h;"])
+    proxy_protocol_enabled = rule.get("proxyProtocolEnabled")
+    if (proxy_protocol_enabled is True
+            or str(proxy_protocol_enabled or "").strip().lower() in ("1", "on", "true", "yes")):
+        lines.append("    proxy_protocol on;")
+    lines.extend(["    proxy_pass %s;" % upstream_name,
                   "    access_log /var/log/nginx/kuocai-edge-stream-access.log kuocai_edge_stream;",
                   "}"])
     with open(os.path.join(release_dir, "port-forward-%d.conf" % rule_id), "w", encoding="utf-8") as stream:
@@ -777,7 +968,7 @@ def base_config_content(cache_policy):
     cache_dir = cache_policy["directory"]
     cache_zone = cache_zone_name(cache_dir)
     return """proxy_cache_path %s levels=1:2 keys_zone=%s:100m max_size=%dg inactive=3650d use_temp_path=off;
-log_format kuocai_edge '$msec|$scheme|$host|$request_uri|$status|$body_bytes_sent|$upstream_cache_status|$request_time';
+log_format kuocai_edge '$msec|$scheme|$host|$request_uri|$status|$body_bytes_sent|$upstream_cache_status|$request_time|$upstream_status';
 include /etc/nginx/kuocai-edge/*.conf;
 server {
     listen 80 default_server;
@@ -787,13 +978,75 @@ server {
 """ % (nginx_string(cache_dir), cache_zone, cache_policy["maxSizeGb"])
 
 
-def install_base_config(cache_policy):
-    cache_dir = cache_policy["directory"]
+def nginx_worker_identity():
+    candidates = []
+    try:
+        with open("/etc/nginx/nginx.conf", "r", encoding="utf-8") as stream:
+            match = re.search(r"(?m)^\s*user\s+([^;\s]+)(?:\s+([^;\s]+))?\s*;", stream.read())
+        if match:
+            candidates.append(match.group(1))
+    except (OSError, UnicodeError):
+        pass
+    candidates.extend(["www-data", "nginx", "nobody"])
+    checked = set()
+    for username in candidates:
+        if not username or username in checked:
+            continue
+        checked.add(username)
+        try:
+            account = pwd.getpwnam(username)
+            return account.pw_uid, account.pw_gid, username
+        except KeyError:
+            continue
+    raise RuntimeError("无法识别 Nginx 工作进程用户")
+
+
+def worker_can_write_cache(cache_dir, uid, gid):
+    probe_name = ".kuocai-write-test-%d" % os.getpid()
+    probe_path = os.path.join(cache_dir, probe_name)
+    child = os.fork()
+    if child == 0:
+        try:
+            os.setgroups([])
+            os.setgid(gid)
+            os.setuid(uid)
+            descriptor = os.open(probe_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            os.close(descriptor)
+            os.unlink(probe_path)
+            os._exit(0)
+        except Exception:
+            os._exit(1)
+    _, status = os.waitpid(child, 0)
+    try:
+        if os.path.exists(probe_path):
+            os.unlink(probe_path)
+    except OSError:
+        pass
+    return os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
+
+
+def prepare_cache_directory(cache_dir):
     if os.path.lexists(cache_dir) and os.path.islink(cache_dir):
         raise RuntimeError("缓存目录不能是符号链接：%s" % cache_dir)
     os.makedirs(cache_dir, mode=0o750, exist_ok=True)
-    if not os.access(cache_dir, os.W_OK):
-        raise RuntimeError("缓存目录不可写：%s" % cache_dir)
+    uid, gid, username = nginx_worker_identity()
+    try:
+        os.chown(cache_dir, uid, gid)
+        os.chmod(cache_dir, 0o750)
+    except OSError:
+        # Some FUSE implementations reject chown but still allow POSIX mode changes.
+        # Keep this fallback limited to the dedicated cache directory and verify it below.
+        try:
+            os.chmod(cache_dir, 0o777)
+        except OSError:
+            pass
+    if not worker_can_write_cache(cache_dir, uid, gid):
+        raise RuntimeError("缓存目录对 Nginx 工作进程不可写：%s（用户 %s）" % (cache_dir, username))
+
+
+def install_base_config(cache_policy):
+    cache_dir = cache_policy["directory"]
+    prepare_cache_directory(cache_dir)
     # 节点没有匹配到已下发域名时，禁止落到系统默认欢迎页，避免暴露操作系统信息。
     for default_path in ("/etc/nginx/conf.d/default.conf", "/etc/nginx/sites-enabled/default"):
         try:
@@ -867,6 +1120,20 @@ def ensure_stream_module():
         raise RuntimeError("当前 Nginx 未启用 stream 模块，无法配置 TCP/UDP 端口转发，请重新安装节点 Agent")
     if "--with-stream=dynamic" not in output:
         return
+    configured_paths = [
+        "/etc/nginx/nginx.conf",
+        *glob.glob("/usr/share/nginx/modules/*.conf"),
+        *glob.glob("/etc/nginx/modules-enabled/*"),
+        *glob.glob("/etc/nginx/modules/*.conf"),
+    ]
+    for path in configured_paths:
+        try:
+            with open(path, "r", encoding="utf-8") as stream:
+                if re.search(r"(?m)^\s*load_module\s+[^;]*ngx_stream_module\.so[\"']?\s*;",
+                             stream.read()):
+                    return
+        except (OSError, UnicodeError):
+            continue
     config_probe = subprocess.run(["nginx", "-T"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                   universal_newlines=True)
     if "ngx_stream_module.so" in (config_probe.stdout or ""):
@@ -877,8 +1144,14 @@ def ensure_stream_module():
         "/usr/share/nginx/modules/ngx_stream_module.so",
     ]
     module_path = next((path for path in candidates if os.path.exists(path)), None)
+    if not module_path and re.search(r"(?:^|\s)--with-stream(?:\s|$)", output):
+        return
     if not module_path:
         raise RuntimeError("当前 Nginx 的 stream 模块未加载，请安装 nginx-mod-stream 或 libnginx-mod-stream 后重试")
+    config_probe = subprocess.run(["nginx", "-T"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  universal_newlines=True)
+    if "ngx_stream_module.so" in (config_probe.stdout or ""):
+        return
     nginx_conf = "/etc/nginx/nginx.conf"
     content = open(nginx_conf, "r", encoding="utf-8").read()
     load_line = "load_module %s;" % module_path
@@ -919,10 +1192,53 @@ def restore_stream_base_config(snapshot):
         stream.write(content)
 
 
+def reload_nginx():
+    result = subprocess.run(["nginx", "-s", "reload"], stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, universal_newlines=True)
+    if result.returncode != 0:
+        raise RuntimeError("nginx reload failed: %s" % ((result.stdout or "").strip() or result.returncode))
+
+
+def compact_nginx_error(output):
+    return re.sub(r"\s+", " ", str(output or "")).strip()[:260]
+
+
+def failed_domain_filename(output, domain_files):
+    output = str(output or "")
+    return next((filename for filename in domain_files if filename in output), None)
+
+
+def nginx_worker_pids():
+    try:
+        output = subprocess.check_output(
+            ["ps", "-eo", "pid=,args="], universal_newlines=True)
+    except (OSError, subprocess.CalledProcessError):
+        return set()
+    workers = set()
+    for line in output.splitlines():
+        fields = line.strip().split(None, 1)
+        if len(fields) != 2 or fields[1].strip() != "nginx: worker process":
+            continue
+        try:
+            workers.add(int(fields[0]))
+        except ValueError:
+            pass
+    return workers
+
+
+def retire_previous_nginx_workers(worker_pids):
+    for pid in worker_pids or set():
+        try:
+            os.kill(int(pid), signal.SIGQUIT)
+        except (OSError, TypeError, ValueError):
+            pass
+
+
 def apply_config(config, desired):
     version = int(desired.get("version") or 0)
     cache_policy = normalize_cache_policy(desired.get("cachePolicy"))
     cache_zone = cache_zone_name(cache_policy["directory"])
+    warnings = {}
     release_dir = os.path.join(RELEASE_ROOT, str(version))
     if os.path.exists(release_dir):
         shutil.rmtree(release_dir)
@@ -930,8 +1246,16 @@ def apply_config(config, desired):
     stream_release_dir = os.path.join(release_dir, "stream")
     os.makedirs(http_release_dir, mode=0o700)
     os.makedirs(stream_release_dir, mode=0o700)
+    domain_files = {}
     for domain in desired.get("domains") or []:
-        write_domain_config(http_release_dir, domain, cache_zone)
+        domain_name = str(domain.get("domainName") or "unknown")
+        try:
+            filename = safe_name(domain_name) + ".conf"
+            write_domain_config(http_release_dir, domain, cache_zone)
+            domain_files[filename] = domain_name
+        except Exception as error:
+            warnings[domain_name] = "domain %s was skipped because its configuration is invalid: %s" % (
+                domain_name, compact_nginx_error(error))
     port_forwards = desired.get("portForwards") or []
     for rule in port_forwards:
         write_port_forward_config(stream_release_dir, rule)
@@ -955,11 +1279,35 @@ def apply_config(config, desired):
         if needs_stream:
             os.symlink(stream_release_dir, temp_stream_link)
             os.replace(temp_stream_link, STREAM_ACTIVE_LINK)
-        test = subprocess.run(["nginx", "-t"], stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, universal_newlines=True)
-        if test.returncode != 0:
-            raise RuntimeError((test.stderr or test.stdout).strip())
-        subprocess.check_call(["nginx", "-s", "reload"])
+        fallback_attempted = set()
+        while True:
+            test = subprocess.run(["nginx", "-t"], stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, universal_newlines=True)
+            if test.returncode == 0:
+                break
+            test_error = (test.stderr or test.stdout).strip()
+            failed_filename = failed_domain_filename(test_error, domain_files)
+            if not failed_filename:
+                raise RuntimeError(test_error)
+            failed_domain = domain_files[failed_filename]
+            current_path = os.path.join(http_release_dir, failed_filename)
+            previous_path = os.path.join(old_target, failed_filename) if old_target else None
+            if (failed_filename not in fallback_attempted and previous_path
+                    and os.path.isfile(previous_path)):
+                shutil.copy2(previous_path, current_path)
+                fallback_attempted.add(failed_filename)
+                warnings[failed_domain] = (
+                    "domain %s kept its previous configuration after validation failed: %s"
+                    % (failed_domain, compact_nginx_error(test_error)))
+                continue
+            if os.path.exists(current_path):
+                os.unlink(current_path)
+            warnings[failed_domain] = (
+                "domain %s was quarantined after validation failed: %s"
+                % (failed_domain, compact_nginx_error(test_error)))
+        previous_workers = nginx_worker_pids()
+        reload_nginx()
+        retire_previous_nginx_workers(previous_workers)
         save_active_cache_policy(cache_policy)
     except Exception:
         if old_target:
@@ -980,12 +1328,16 @@ def apply_config(config, desired):
         restore_stream_base_config(stream_snapshot)
         restore_base_config(base_snapshot)
         if stream_snapshot or base_snapshot:
-            subprocess.call(["nginx", "-s", "reload"])
+            try:
+                reload_nginx()
+            except Exception:
+                pass
         raise
+    warning_text = "; ".join(warnings.values())[:900]
     api_request(config, "POST", "/api/self-hosted/agent/apply-result", {
-        "version": version, "success": True, "error": ""
+        "version": version, "success": True, "error": warning_text
     })
-    return version
+    return version, warning_text
 
 
 def read_percent(path, index):
@@ -1238,12 +1590,160 @@ def maybe_cleanup_cache(policy):
         cleanup_low_frequency_cache(policy, now)
 
 
+def normalize_statistics_host(value):
+    host = str(value or "").strip().lower().rstrip(".")
+    if host.startswith("[") and "]" in host:
+        host = host[1:host.index("]")]
+    elif host.count(":") == 1:
+        host = host.rsplit(":", 1)[0]
+    if (not host or len(host) > 253 or any(ch.isspace() or ch in "/|" for ch in host)):
+        return None
+    return host
+
+
+def statistics_status_family(value):
+    try:
+        family = int(value) // 100
+        return family if family in {2, 3, 4, 5} else None
+    except (TypeError, ValueError):
+        return None
+
+
+def parse_statistics_line(line):
+    fields = line.rstrip("\r\n").split("|")
+    if len(fields) < 8:
+        return None
+    # Agent 1.5 adds upstream_status as the ninth field. Read indexes from the
+    # end so historical eight-field rows remain importable after an upgrade.
+    has_upstream_status = len(fields) >= 9 and statistics_status_family(fields[-5]) is not None
+    if has_upstream_status:
+        status_value, bytes_value, cache_value, duration_value, upstream_value = fields[-5:]
+    else:
+        status_value, bytes_value, cache_value, duration_value = fields[-4:]
+        upstream_value = ""
+    try:
+        timestamp = float(fields[0])
+        body_bytes = max(0, int(bytes_value))
+        duration = max(0.001, float(duration_value))
+        status = int(status_value)
+    except (TypeError, ValueError):
+        return None
+    host = normalize_statistics_host(fields[2])
+    if not host:
+        return None
+    cache_status = str(cache_value or "").upper()
+    hit = cache_status in {"HIT", "STALE", "UPDATING", "REVALIDATED"}
+    origin = cache_status in {"MISS", "BYPASS", "EXPIRED"}
+    upstream_matches = re.findall(r"(?<!\d)([2-5]\d\d)(?!\d)", str(upstream_value or ""))
+    origin_status = int(upstream_matches[-1]) if upstream_matches else status
+    bandwidth = min(int(body_bytes * 8 / duration), MAX_REPORTED_BYTES)
+    bucket_start = int(timestamp // 300 * 300) * 1000
+    return {
+        "domainName": host,
+        "bucketStart": bucket_start,
+        "edgeBytes": body_bytes,
+        "originBytes": body_bytes if origin else 0,
+        "hitBytes": body_bytes if hit else 0,
+        "peakBandwidthBps": bandwidth,
+        "peakOriginBandwidthBps": bandwidth if origin else 0,
+        "requestCount": 1,
+        "hitCount": 1 if hit else 0,
+        "originRequestCount": 1 if origin else 0,
+        "originFailureCount": 1 if origin and status >= 500 else 0,
+        "status%dxx" % (status // 100): 1 if statistics_status_family(status) else 0,
+        "originStatus%dxx" % (origin_status // 100): 1
+            if origin and statistics_status_family(origin_status) else 0,
+    }
+
+
+def merge_statistics_metric(result, metric):
+    key = (metric["domainName"], metric["bucketStart"])
+    current = result.setdefault(key, {
+        "domainName": metric["domainName"], "bucketStart": metric["bucketStart"],
+        "edgeBytes": 0, "originBytes": 0, "hitBytes": 0,
+        "peakBandwidthBps": 0, "peakOriginBandwidthBps": 0,
+        "requestCount": 0, "hitCount": 0, "originRequestCount": 0,
+        "originFailureCount": 0,
+        "status2xx": 0, "status3xx": 0, "status4xx": 0, "status5xx": 0,
+        "originStatus2xx": 0, "originStatus3xx": 0,
+        "originStatus4xx": 0, "originStatus5xx": 0,
+    })
+    for name in ("edgeBytes", "originBytes", "hitBytes", "requestCount", "hitCount",
+                 "originRequestCount", "originFailureCount", "status2xx", "status3xx",
+                 "status4xx", "status5xx", "originStatus2xx", "originStatus3xx",
+                 "originStatus4xx", "originStatus5xx"):
+        current[name] += int(metric.get(name) or 0)
+    current["peakBandwidthBps"] = max(current["peakBandwidthBps"],
+                                        int(metric.get("peakBandwidthBps") or 0))
+    current["peakOriginBandwidthBps"] = max(current["peakOriginBandwidthBps"],
+                                              int(metric.get("peakOriginBandwidthBps") or 0))
+
+
+def prepare_statistics_batch():
+    if not os.path.exists(CACHE_ACCESS_LOG):
+        return None
+    connection = open_cache_access_db()
+    try:
+        file_stat = os.stat(CACHE_ACCESS_LOG)
+        stored_inode = access_state(connection, "statistics_inode")
+        stored_offset = access_state(connection, "statistics_offset")
+        start_offset = int(stored_offset or 0)
+        if str(file_stat.st_ino) != str(stored_inode or "") or file_stat.st_size < start_offset:
+            start_offset = 0
+        with open(CACHE_ACCESS_LOG, "rb") as stream:
+            stream.seek(start_offset)
+            data = stream.read(STATISTICS_READ_LIMIT)
+        if not data:
+            return None
+        last_newline = data.rfind(b"\n")
+        if last_newline < 0:
+            return None
+        data = data[:last_newline + 1]
+        end_offset = start_offset + len(data)
+        metrics = {}
+        for raw_line in data.splitlines():
+            metric = parse_statistics_line(raw_line.decode("utf-8", errors="replace"))
+            if metric:
+                merge_statistics_metric(metrics, metric)
+        batch_id = hashlib.sha256(("%s:%s:%s" %
+                                   (file_stat.st_ino, start_offset, end_offset)).encode("ascii")).hexdigest()
+        return {
+            "batchId": batch_id,
+            "metrics": list(metrics.values()),
+            "_inode": file_stat.st_ino,
+            "_offset": end_offset,
+        }
+    finally:
+        connection.close()
+
+
+def commit_statistics_batch(batch):
+    connection = open_cache_access_db()
+    try:
+        set_access_state(connection, "statistics_inode", batch["_inode"])
+        set_access_state(connection, "statistics_offset", batch["_offset"])
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def report_statistics(config):
+    batch = prepare_statistics_batch()
+    if not batch:
+        return
+    api_request(config, "POST", "/api/self-hosted/agent/statistics", {
+        "batchId": batch["batchId"],
+        "metrics": batch["metrics"],
+    })
+    commit_statistics_batch(batch)
+
+
 def heartbeat(config, applied, last_error):
     rx, tx = network_bytes()
     cache_policy = load_active_cache_policy()
     cache_dir = cache_policy["directory"]
     return api_request(config, "POST", "/api/self-hosted/agent/heartbeat", {
-        "agentVersion": "1.4.0",
+        "agentVersion": AGENT_VERSION,
         "appliedConfigVersion": applied,
         "cpuUsage": cpu_percent(),
         "memoryUsage": memory_percent(),
@@ -1289,16 +1789,18 @@ def main():
     os.makedirs(RELEASE_ROOT, exist_ok=True)
     applied = 0
     last_error = ""
+    config_warning = ""
     while True:
         try:
             response = heartbeat(config, applied, last_error)
             desired_version = int(response.get("desiredConfigVersion") or 0)
             if desired_version != applied:
                 desired = api_request(config, "GET", "/api/self-hosted/agent/config")
-                applied = apply_config(config, desired)
+                applied, config_warning = apply_config(config, desired)
             process_cache_jobs(config, response.get("cacheJobs"))
+            report_statistics(config)
             maybe_cleanup_cache(load_active_cache_policy())
-            last_error = ""
+            last_error = config_warning
         except Exception as error:
             last_error = str(error)[:900]
             try:
@@ -1311,4 +1813,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) > 1 and sys.argv[1] == "--version":
+        print(AGENT_VERSION)
+    else:
+        main()

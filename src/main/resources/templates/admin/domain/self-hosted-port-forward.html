@@ -47,8 +47,8 @@
             <div class="card-header"><h4 class="card-header-title mb-0">端口转发规则</h4></div>
             <div class="table-responsive">
                 <table class="table table-thead-bordered table-nowrap card-table port-forward-table">
-                    <thead><tr><th>规则</th><th>协议</th><th>监听端口</th><th>源站</th><th>节点组</th><th>状态</th><th class="text-end">操作</th></tr></thead>
-                    <tbody id="ruleRows"><tr><td colspan="7" class="text-center text-muted py-5"><span class="spinner-border spinner-border-sm me-2"></span>正在加载</td></tr></tbody>
+                    <thead><tr><th>规则</th><th>协议</th><th>监听端口</th><th>源站</th><th>节点组</th><th>PROXY Protocol</th><th>状态</th><th class="text-end">操作</th></tr></thead>
+                    <tbody id="ruleRows"><tr><td colspan="8" class="text-center text-muted py-5"><span class="spinner-border spinner-border-sm me-2"></span>正在加载</td></tr></tbody>
                 </table>
             </div>
         </div>
@@ -72,6 +72,7 @@
                 <div class="col-12"><label class="form-label" for="originHost">源站 IP / 主机名</label><input class="form-control" id="originHost" maxlength="255" placeholder="例如：192.0.2.10，不要填写 http:// 或路径"></div>
                 <div class="col-12" th:if="${isAdmin}"><label class="form-label" for="ruleUserId">用户 ID</label><input class="form-control" id="ruleUserId" type="number" min="1" placeholder="管理员新增规则时填写所属用户 ID"></div>
                 <div class="col-12"><label class="form-label" for="ruleGroup">节点组</label><select class="form-select" id="ruleGroup"></select><div class="form-text" id="ruleGroupHelp"></div></div>
+                <div class="col-12"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="proxyProtocolEnabled"><label class="form-check-label" for="proxyProtocolEnabled">向源站发送 PROXY Protocol（传递用户真实 IP）</label></div><div class="form-text">源站必须支持并启用 PROXY Protocol；否则开启后连接将无法正常解析。</div></div>
                 <div class="col-12"><label class="form-label" for="ruleRemark">备注</label><textarea class="form-control" id="ruleRemark" rows="2" maxlength="512"></textarea></div>
                 <div class="col-12"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="ruleEnabled" checked><label class="form-check-label" for="ruleEnabled">保存后立即启用</label></div></div>
             </div>
@@ -109,13 +110,21 @@
     }
     function renderRules() {
         const body = document.getElementById('ruleRows');
-        if (!rules.length) { body.innerHTML = '<tr><td colspan="7" class="text-center text-muted py-5">暂无端口转发规则</td></tr>'; return; }
+        if (!rules.length) { body.innerHTML = '<tr><td colspan="8" class="text-center text-muted py-5">暂无端口转发规则</td></tr>'; return; }
         body.innerHTML = rules.map(rule => '<tr><td class="rule-endpoint"><span class="d-block fw-semibold">' + esc(rule.ruleName) + '</span>' + (isAdmin ? '<span class="d-block text-muted">用户 ID：' + esc(rule.userId) + '</span>' : '') + (rule.remark ? '<span class="d-block text-muted text-wrap">' + esc(rule.remark) + '</span>' : '') + '</td>' +
             '<td><span class="badge bg-soft-' + (rule.protocol === 'udp' ? 'warning text-warning' : 'primary text-primary') + '">' + esc(String(rule.protocol || '').toUpperCase()) + '</span></td>' +
             '<td><code>:' + esc(rule.listenPort) + '</code></td><td><code>' + esc(rule.originHost) + ':' + esc(rule.originPort) + '</code></td>' +
             '<td><span class="d-block">' + esc(rule.nodeGroupName || '-') + '</span><span class="text-muted">' + coverageName(rule.coverage) + '</span></td>' +
-            '<td>' + (rule.status === 'enabled' ? '<span class="badge bg-soft-success text-success">启用</span>' : '<span class="badge bg-soft-secondary text-secondary">停用</span>') + '</td>' +
+            '<td>' + (proxyProtocolEnabled(rule) ? '<span class="badge bg-soft-success text-success">开启</span>' : '<span class="badge bg-soft-secondary text-secondary">关闭</span>') + '</td>' +
+            '<td>' + ruleStatus(rule) + '</td>' +
             '<td class="text-end"><button class="btn btn-white btn-icon btn-sm" title="编辑" onclick="editRule(\'' + rule.id + '\')"><i class="bi-pencil"></i></button> <button class="btn btn-white btn-icon btn-sm" title="' + (rule.status === 'enabled' ? '停用' : '启用') + '" onclick="setRuleStatus(\'' + rule.id + '\',' + (rule.status !== 'enabled') + ')"><i class="bi-power"></i></button> <button class="btn btn-white btn-icon btn-sm text-danger" title="删除" onclick="deleteRule(\'' + rule.id + '\')"><i class="bi-trash"></i></button></td></tr>').join('');
+    }
+    function ruleStatus(rule) {
+        if (rule.status !== 'enabled') return '<span class="badge bg-soft-secondary text-secondary">停用</span>';
+        const ready = Number(rule.deploymentReadyNodes || 0), total = Number(rule.deploymentTotalNodes || 0);
+        if (rule.deploymentStatus === 'ready') return '<span class="badge bg-soft-success text-success">已部署</span><span class="d-block small text-muted mt-1">' + ready + '/' + total + ' 台节点</span>';
+        if (rule.deploymentStatus === 'partial') return '<span class="badge bg-soft-warning text-warning">部分节点</span><span class="d-block small text-warning mt-1">' + ready + '/' + total + ' 台已部署</span>';
+        return '<span class="badge bg-soft-danger text-danger">未部署</span><span class="d-block small text-danger mt-1">请修复节点 Agent</span>';
     }
     function renderGroups() {
         const select = document.getElementById('ruleGroup');
@@ -126,6 +135,7 @@
         document.getElementById('ruleModalTitle').textContent = '新增端口转发规则';
         ['ruleId','ruleName','originHost','ruleRemark'].forEach(id => document.getElementById(id).value = '');
         document.getElementById('ruleProtocol').value = 'tcp'; document.getElementById('listenPort').value = ''; document.getElementById('originPort').value = '';
+        document.getElementById('proxyProtocolEnabled').checked = false;
         document.getElementById('ruleEnabled').checked = true;
         if (isAdmin) document.getElementById('ruleUserId').value = '';
         if (groups.length) document.getElementById('ruleGroup').value = String(groups[0].id);
@@ -136,13 +146,14 @@
         document.getElementById('ruleModalTitle').textContent = '编辑端口转发规则'; document.getElementById('ruleId').value = rule.id;
         document.getElementById('ruleName').value = rule.ruleName || ''; document.getElementById('ruleProtocol').value = rule.protocol || 'tcp';
         document.getElementById('listenPort').value = rule.listenPort || ''; document.getElementById('originHost').value = rule.originHost || ''; document.getElementById('originPort').value = rule.originPort || '';
+        document.getElementById('proxyProtocolEnabled').checked = proxyProtocolEnabled(rule);
         document.getElementById('ruleRemark').value = rule.remark || ''; document.getElementById('ruleEnabled').checked = rule.status === 'enabled';
         if (isAdmin) document.getElementById('ruleUserId').value = rule.userId || '';
         document.getElementById('ruleGroup').value = String(rule.nodeGroupId || ''); ruleModal.show();
     }
     async function saveRule() {
         const button = document.getElementById('saveRuleButton'); button.disabled = true;
-        const payload = {id: value('ruleId') || null, ruleName: value('ruleName'), protocol: value('ruleProtocol'), listenPort: numberValue('listenPort'), originHost: value('originHost'), originPort: numberValue('originPort'), nodeGroupId: value('ruleGroup') || null, status: document.getElementById('ruleEnabled').checked ? 'enabled' : 'disabled', remark: value('ruleRemark')};
+        const payload = {id: value('ruleId') || null, ruleName: value('ruleName'), protocol: value('ruleProtocol'), listenPort: numberValue('listenPort'), originHost: value('originHost'), originPort: numberValue('originPort'), proxyProtocolEnabled: document.getElementById('proxyProtocolEnabled').checked, nodeGroupId: value('ruleGroup') || null, status: document.getElementById('ruleEnabled').checked ? 'enabled' : 'disabled', remark: value('ruleRemark')};
         if (isAdmin) payload.userId = numberValue('ruleUserId');
         try { const result = await request('SelfHostedPortForward/save', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)}); layer.msg(result.message, {icon:1}); ruleModal.hide(); await loadData(); }
         catch (error) { layer.msg(error.message, {icon:2, time:6000}); } finally { button.disabled = false; }
@@ -151,6 +162,7 @@
     function deleteRule(id) { layer.confirm('删除后该端口将停止转发，确定继续吗？', {title:'删除端口转发规则'}, async function (index) { layer.close(index); try { const result = await post('SelfHostedPortForward/delete', {id}); layer.msg(result.message, {icon:1}); await loadData(); } catch (error) { layer.msg(error.message, {icon:2, time:6000}); } }); }
     async function post(url, values) { return request(url, {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:new URLSearchParams(values)}); }
     function coverageName(coverage) { if (coverage === 'mainland') return '国内'; if (coverage === 'overseas') return '海外'; if (coverage === 'global') return '全球'; return '旧版'; }
+    function proxyProtocolEnabled(rule) { return rule && (rule.proxyProtocolEnabled === true || Number(rule.proxyProtocolEnabled) === 1); }
     function value(id) { return document.getElementById(id).value.trim(); }
     function numberValue(id) { const value = Number(document.getElementById(id).value); return Number.isFinite(value) ? value : null; }
     function esc(value) { return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }

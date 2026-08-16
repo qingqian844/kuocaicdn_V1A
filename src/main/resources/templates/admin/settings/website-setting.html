@@ -310,13 +310,32 @@
                             "textTarget": "#websiteIconImg",
                             "mode": "image",
                             "targetAttr": "src",
-                            "allowTypes": [".png", ".jpeg", ".jpg"]
-                         }' onchange="">
+                            "allowTypes": [".png", ".jpeg", ".jpg", ".svg"]
+                         }' onchange="handleWebsiteIconFileChange()">
 
                                             <span class="avatar-uploader-trigger">
                                               <i class="bi-pencil-fill avatar-uploader-icon shadow-sm"></i>
                                             </span>
                                         </label>
+
+                                        <div class="mt-3" style="max-width: 36rem;">
+                                            <label for="websiteIconUrl" class="form-label">网站图标链接</label>
+                                            <div class="input-group">
+                                                <span class="input-group-text"><i class="bi bi-link-45deg"></i></span>
+                                                <input type="text" id="websiteIconUrl" class="form-control"
+                                                       placeholder="https://example.com/favicon.svg"
+                                                       oninput="handleWebsiteIconUrlInput()"
+                                                       th:value="${websiteBaseConfig} eq null ? '' : ${websiteBaseConfig.websiteIconImg}">
+                                                <button type="button" class="btn btn-white btn-icon"
+                                                        onclick="previewWebsiteIconUrl()" title="预览链接">
+                                                    <i class="bi bi-eye"></i>
+                                                </button>
+                                                <button type="button" class="btn btn-white btn-icon"
+                                                        onclick="clearWebsiteIcon()" title="清空网站图标">
+                                                    <i class="bi bi-x-lg"></i>
+                                                </button>
+                                            </div>
+                                        </div>
                                     </div>
                                 </div>
                                 <!-- End Form -->
@@ -514,60 +533,72 @@
 
                                 <!-- Form -->
                                 <div class="row mb-4">
-                                    <label for="wechatQrCodeImg" class="col-sm-3 col-form-label form-label">公众号二维码
+                                    <label for="updateWechatQrCodeFile" class="col-sm-3 col-form-label form-label">公众号二维码
                                         <i class="bi bi-info-circle" data-bs-toggle="tooltip" data-bs-placement="right"
                                            title="上传前台页尾显示的公众号二维码"></i>
                                     </label>
 
                                     <div class="col-sm-9">
-                                        <label class="avatar avatar-xl avatar-uploader"
-                                               for="updateWechatQrCodeFile">
-                                            <img id="wechatQrCodeImg" class="avatar-img"
-                                                 th:src="${websiteBaseConfig != null and !#strings.isEmpty(websiteBaseConfig.wechatQrCodeImg)} ? ${websiteBaseConfig.wechatQrCodeImg} : @{common/images/59872277_1707142593.jpeg}"
-                                                 alt="请上传公众号二维码">
-
-                                            <input type="file" class="js-file-attach avatar-uploader-input"
-                                                   id="updateWechatQrCodeFile" data-hs-file-attach-options='{
-                            "textTarget": "#wechatQrCodeImg",
-                            "mode": "image",
-                            "targetAttr": "src",
-                            "allowTypes": [".png", ".jpeg", ".jpg", ".webp"]
-                         }' onchange="">
-
-                                            <span class="avatar-uploader-trigger">
-                                              <i class="bi-pencil-fill avatar-uploader-icon shadow-sm"></i>
+                                        <div class="d-flex flex-wrap align-items-center gap-3">
+                                            <span class="avatar avatar-xl">
+                                                <img id="wechatQrCodeImg" class="avatar-img bg-light"
+                                                     style="object-fit: contain; padding: .5rem;"
+                                                     th:src="${websiteBaseConfig != null and !#strings.isEmpty(websiteBaseConfig.wechatQrCodeImg)} ? ${websiteBaseConfig.wechatQrCodeImg} : @{dashboard/assets/svg/illustrations/oc-browse-file.svg}"
+                                                     th:data-persisted-src="${websiteBaseConfig == null or #strings.isEmpty(websiteBaseConfig.wechatQrCodeImg)} ? '' : ${websiteBaseConfig.wechatQrCodeImg}"
+                                                     onerror="this.onerror=null;this.src='/dashboard/assets/svg/illustrations/oc-browse-file.svg';"
+                                                     alt="公众号二维码预览">
                                             </span>
-                                        </label>
+
+                                            <div>
+                                                <input type="file" class="visually-hidden"
+                                                       id="updateWechatQrCodeFile"
+                                                       accept=".png,.jpeg,.jpg,.webp,image/png,image/jpeg,image/webp"
+                                                       onchange="handleWebsiteQrCodeFileChange(this, 'wechatQrCodeImg', 'wechatQrCodeUploadStatus')">
+                                                <button type="button" class="btn btn-white"
+                                                        onclick="openWebsiteQrCodeFileChooser('updateWechatQrCodeFile')">
+                                                    <i class="bi bi-upload me-1"></i> 选择图片
+                                                </button>
+                                                <div class="form-text mt-2" id="wechatQrCodeUploadStatus">
+                                                    支持 PNG、JPG、JPEG、WebP，最大 10MB
+                                                </div>
+                                            </div>
+                                        </div>
                                     </div>
                                 </div>
                                 <!-- End Form -->
 
                                 <!-- Form -->
                                 <div class="row mb-4">
-                                    <label for="qqGroupQrCodeImg" class="col-sm-3 col-form-label form-label">QQ群二维码
+                                    <label for="updateQqGroupQrCodeFile" class="col-sm-3 col-form-label form-label">QQ群二维码
                                         <i class="bi bi-info-circle" data-bs-toggle="tooltip" data-bs-placement="right"
                                            title="上传前台页尾显示的QQ群二维码"></i>
                                     </label>
 
                                     <div class="col-sm-9">
-                                        <label class="avatar avatar-xl avatar-uploader"
-                                               for="updateQqGroupQrCodeFile">
-                                            <img id="qqGroupQrCodeImg" class="avatar-img"
-                                                 th:src="${websiteBaseConfig != null and !#strings.isEmpty(websiteBaseConfig.qqGroupQrCodeImg)} ? ${websiteBaseConfig.qqGroupQrCodeImg} : @{common/images/4583752_1709117981.jpeg}"
-                                                 alt="请上传QQ群二维码">
-
-                                            <input type="file" class="js-file-attach avatar-uploader-input"
-                                                   id="updateQqGroupQrCodeFile" data-hs-file-attach-options='{
-                            "textTarget": "#qqGroupQrCodeImg",
-                            "mode": "image",
-                            "targetAttr": "src",
-                            "allowTypes": [".png", ".jpeg", ".jpg", ".webp"]
-                         }' onchange="">
-
-                                            <span class="avatar-uploader-trigger">
-                                              <i class="bi-pencil-fill avatar-uploader-icon shadow-sm"></i>
+                                        <div class="d-flex flex-wrap align-items-center gap-3">
+                                            <span class="avatar avatar-xl">
+                                                <img id="qqGroupQrCodeImg" class="avatar-img bg-light"
+                                                     style="object-fit: contain; padding: .5rem;"
+                                                     th:src="${websiteBaseConfig != null and !#strings.isEmpty(websiteBaseConfig.qqGroupQrCodeImg)} ? ${websiteBaseConfig.qqGroupQrCodeImg} : @{dashboard/assets/svg/illustrations/oc-browse-file.svg}"
+                                                     th:data-persisted-src="${websiteBaseConfig == null or #strings.isEmpty(websiteBaseConfig.qqGroupQrCodeImg)} ? '' : ${websiteBaseConfig.qqGroupQrCodeImg}"
+                                                     onerror="this.onerror=null;this.src='/dashboard/assets/svg/illustrations/oc-browse-file.svg';"
+                                                     alt="QQ群二维码预览">
                                             </span>
-                                        </label>
+
+                                            <div>
+                                                <input type="file" class="visually-hidden"
+                                                       id="updateQqGroupQrCodeFile"
+                                                       accept=".png,.jpeg,.jpg,.webp,image/png,image/jpeg,image/webp"
+                                                       onchange="handleWebsiteQrCodeFileChange(this, 'qqGroupQrCodeImg', 'qqGroupQrCodeUploadStatus')">
+                                                <button type="button" class="btn btn-white"
+                                                        onclick="openWebsiteQrCodeFileChooser('updateQqGroupQrCodeFile')">
+                                                    <i class="bi bi-upload me-1"></i> 选择图片
+                                                </button>
+                                                <div class="form-text mt-2" id="qqGroupQrCodeUploadStatus">
+                                                    支持 PNG、JPG、JPEG、WebP，最大 10MB
+                                                </div>
+                                            </div>
+                                        </div>
                                     </div>
                                 </div>
                                 <!-- End Form -->
@@ -645,37 +676,6 @@
                                         <input th:value="${websiteBaseConfig} eq null ? '' : ${websiteBaseConfig.expireTime}"
                                                type="number" class="form-control" id="expireTime"
                                                placeholder="请输入订单过期时长">
-                                    </div>
-                                </div>
-                                <!-- End Form -->
-
-                                <!-- Form -->
-                                <div class="row mb-4">
-                                    <label for="expireTime" class="col-sm-3 col-form-label form-label">邀请注册奖励（GB）
-                                        <i class="bi bi-info-circle" data-bs-toggle="tooltip" data-bs-placement="right"
-                                           title="邀请注册奖励，单位GB，一个月有效期"></i>
-                                    </label>
-
-                                    <div class="col-sm-9">
-                                        <input th:value="${websiteBaseConfig} eq null ? '' : ${websiteBaseConfig.inviteRewardGb}"
-                                               type="number" class="form-control" id="inviteRewardGb"
-                                               placeholder="请输入邀请注册奖励 GB。">
-                                    </div>
-                                </div>
-                                <!-- End Form -->
-
-
-                                <!-- Form -->
-                                <div class="row mb-4">
-                                    <label for="expireTime" class="col-sm-3 col-form-label form-label">受邀请注册奖励（GB）
-                                        <i class="bi bi-info-circle" data-bs-toggle="tooltip" data-bs-placement="right"
-                                           title="受邀请注册奖励，单位GB，一个月有效期"></i>
-                                    </label>
-
-                                    <div class="col-sm-9">
-                                        <input th:value="${websiteBaseConfig} eq null ? '' : ${websiteBaseConfig.invitedRewardGb}"
-                                               type="number" class="form-control" id="invitedRewardGb"
-                                               placeholder="请输入受邀请注册奖励 GB。">
                                     </div>
                                 </div>
                                 <!-- End Form -->
@@ -962,7 +962,7 @@
 <script th:src="@{common/util/reg.js}"></script>
 <script th:src="@{common/custom.js(v='20260724-save-feedback')}"></script>
 <script th:src="@{common/custom_ceo.js(v='20260720-admin-path')}"></script>
-<script th:src="@{common/custom_cmo.js(v='20260724-save-feedback')}"></script>
+<script th:src="@{common/custom_cmo.js(v='20260727-qr-upload')}"></script>
 <script th:src="@{common/custom_cto.js(v='20260624-free-package2')}"></script>
 
 <!-- JS Plugins Init. -->

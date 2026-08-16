@@ -20,6 +20,7 @@ import com.kuocai.cdn.service.SelfHostedCdnService;
 import com.kuocai.cdn.service.SysUserService;
 import com.kuocai.cdn.service.base.BaseService;
 import com.kuocai.cdn.util.Assert;
+import com.kuocai.cdn.util.AliyunIcpComplianceProbe;
 import com.kuocai.cdn.util.DomainUtil;
 import com.kuocai.cdn.util.SelfHostedDomainValidator;
 import com.kuocai.cdn.util.SelfHostedOriginValidator;
@@ -132,7 +133,11 @@ public class SelfHostedDomainServiceImpl extends BaseService<CdnDomain> implemen
             }
             cdnDomain.setDomainStatus("online");
             cdnDomain.setUpdateTime(new Date());
-            return save(cdnDomain);
+            CdnDomain saved = save(cdnDomain);
+            if (selfHostedCdnService.pauseIfAliyunIcpBlocked(saved)) {
+                return saved;
+            }
+            return saved;
         } catch (TencentCloudSDKException | BusinessException e) {
             markConfigureFailed(cdnDomain);
             throw e;
@@ -186,6 +191,10 @@ public class SelfHostedDomainServiceImpl extends BaseService<CdnDomain> implemen
 
     @Override
     public void enable(CdnDomain cdnDomain) throws BusinessException {
+        if (selfHostedCdnService.pauseIfAliyunIcpBlocked(cdnDomain)) {
+            throw new BusinessException(AliyunIcpComplianceProbe.USER_MESSAGE);
+        }
+        selfHostedCdnService.clearAliyunIcpBlock(cdnDomain);
         cdnDomain.setDomainStatus("online");
         cdnDomain.setUpdateTime(new Date());
         save(cdnDomain);
@@ -361,7 +370,12 @@ public class SelfHostedDomainServiceImpl extends BaseService<CdnDomain> implemen
     @Override public void saveCacheRules(CdnDomain d, SettingCacheVo v) throws BusinessException {
         SelfHostedDomainConfig config = selfHostedCdnService.getDomainConfig(d.getId());
         JSONObject cache = parseObject(config.getCacheConfigJson());
-        if (v != null && v.getCacheRules() != null) cache.put("cacheRules", v.getCacheRules());
+        if (v != null && v.getCacheRules() != null) {
+            v.getCacheRules().stream()
+                    .filter(rule -> rule != null && "all".equals(rule.getMatch_type()))
+                    .forEach(rule -> rule.setMatch_value(""));
+            cache.put("cacheRules", v.getCacheRules());
+        }
         if (v != null && v.getErrorCodeCache() != null) cache.put("errorCodeCache", v.getErrorCodeCache());
         if (v != null && v.getCacheFollowOriginStatus() != null) cache.put("cacheFollowOriginStatus", v.getCacheFollowOriginStatus());
         config.setCacheConfigJson(cache.toJSONString());
@@ -428,6 +442,34 @@ public class SelfHostedDomainServiceImpl extends BaseService<CdnDomain> implemen
 
     @Override public void saveCompress(CdnDomain d, SettingHigherVo v) throws BusinessException {
         saveAdvancedValue(d, "compress", v == null ? null : v.getCompress());
+    }
+
+    @Override
+    public void saveAttackProtection(CdnDomain domain, SettingHigherVo setting) throws BusinessException {
+        DomainAdvancedInfo.AttackProtection protection =
+                setting == null ? null : setting.getAttackProtection();
+        if (protection == null) {
+            throw new BusinessException("攻击熔断配置不能为空");
+        }
+        int requestRate = protection.getRequestRate() == null ? 1000 : protection.getRequestRate();
+        int burst = protection.getBurst() == null ? 2000 : protection.getBurst();
+        int maxConnections = protection.getMaxConnections() == null ? 300 : protection.getMaxConnections();
+        if (requestRate < 10 || requestRate > 100000) {
+            throw new BusinessException("单域名请求速率必须在 10-100000 次/秒之间");
+        }
+        if (burst < 1 || burst > 1000000) {
+            throw new BusinessException("单域名突发请求数必须在 1-1000000 之间");
+        }
+        if (maxConnections < 10 || maxConnections > 100000) {
+            throw new BusinessException("单域名并发连接数必须在 10-100000 之间");
+        }
+        DomainAdvancedInfo.AttackProtection normalized = DomainAdvancedInfo.AttackProtection.builder()
+                .status(normalizeSwitch(protection.getStatus()))
+                .requestRate(requestRate)
+                .burst(burst)
+                .maxConnections(maxConnections)
+                .build();
+        saveAdvancedValue(domain, "attackProtection", normalized);
     }
 
     @Override
@@ -522,6 +564,17 @@ public class SelfHostedDomainServiceImpl extends BaseService<CdnDomain> implemen
                 .build();
 
         CompressDTO compressConfig = toBean(advancedJson.get("compress"), CompressDTO.class);
+        DomainAdvancedInfo.AttackProtection attackProtection =
+                toBean(advancedJson.get("attackProtection"), DomainAdvancedInfo.AttackProtection.class);
+        if (attackProtection == null) {
+            attackProtection = DomainAdvancedInfo.AttackProtection.builder()
+                    .status("on").requestRate(1000).burst(2000).maxConnections(300).build();
+        } else {
+            attackProtection.setStatus(normalizeSwitch(attackProtection.getStatus()));
+            if (attackProtection.getRequestRate() == null) attackProtection.setRequestRate(1000);
+            if (attackProtection.getBurst() == null) attackProtection.setBurst(2000);
+            if (attackProtection.getMaxConnections() == null) attackProtection.setMaxConnections(300);
+        }
         DomainAdvancedInfo advanced = DomainAdvancedInfo.builder()
                 .http_response_header(convertList(advancedJson.get("httpResponseHeaders"), DomainAdvancedInfo.HttpResponseHeader.class))
                 .error_code_redirect_rules(convertList(advancedJson.get("errorCodeRedirectRules"), DomainAdvancedInfo.ErrorCodeRedirectRules.class))
@@ -530,6 +583,7 @@ public class SelfHostedDomainServiceImpl extends BaseService<CdnDomain> implemen
                         .status(compressConfig == null ? "on" : normalizeSwitch(compressConfig.getStatus()))
                         .type(compressConfig == null || Assert.isEmpty(compressConfig.getType()) ? "gzip" : compressConfig.getType())
                         .file_type(".js,.html,.css,.xml,.json,.shtml,.htm").build())
+                .attack_protection(attackProtection)
                 .build();
 
         IgnoreQueryStringDTO ignoreQueryString = toBean(cacheJson.get("ignoreQueryString"), IgnoreQueryStringDTO.class);

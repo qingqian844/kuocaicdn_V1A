@@ -52,21 +52,6 @@ public class ConfigBizTypeConstants {
     public static final String WEBSITE_ACCESS_CONFIG = "website_access_config";
 
     /**
-     * 微信支付
-     */
-    public static final String WECHAT_CONFIG = "wechat_config";
-
-    /**
-     * 支付宝支付
-     */
-    public static final String ALIPAY_CONFIG = "alipay_config";
-
-    /**
-     * 支付宝体现
-     */
-    public static final String ALI_WITHDRAW_CONFIG = "ali_withdraw_config";
-
-    /**
      * 支付宝人脸认证
      */
     public static final String ALIPAY_AUTHENTICATION_CONFIG = "alipay_authentication_config";

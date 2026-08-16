@@ -131,5 +131,9 @@ public interface ICdnPlatformService {
     // 保存智能压缩
     void saveCompress(CdnDomain cdnDomain, SettingHigherVo config) throws BusinessException;
 
+    default void saveAttackProtection(CdnDomain cdnDomain, SettingHigherVo config) throws BusinessException {
+        throw new BusinessException("当前厂商暂不支持单域名攻击熔断配置");
+    }
+
     DomainConfig getDomainConfig(String domainName) throws BusinessException;
 }

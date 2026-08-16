@@ -293,7 +293,7 @@
                                 </tr>
                             </thead>
                             <tbody id="sortable-list" class="js-sortable sortablejs-custom" data-hs-sortable-options='{"animation": 150, "group": {"name": "listGroup3", "pull": "clone", "put": false}}'>
-                                <tr th:each="rule, index: ${domainConfig.get('cache_rules')}" th:if="${!(rule.get('match_type') == 'all' || rule.get('match_type') == null || rule.get('match_type') == 'global')}">
+                                <tr th:each="rule, index: ${domainConfig.get('cache_rules')}" th:if="${!(rule.get('match_type') == 'all' || rule.get('match_type') == null || rule.get('match_type') == 'global') || (#strings.startsWith(domain.route, 'self_hosted') && rule.get('match_type') == 'all')}">
                                     <th scope="row"><i class="sortablejs-custom-handle bi-grip-horizontal list-group-icon"></i>
                                     </th>
                                     <td scope="row" th:if="${rule.get('match_type') == 'all' or rule.get('match_type') == null}" th:match_type="${rule.get('match_type')}" th:text="所有文件"></td>
@@ -375,7 +375,7 @@
                                     <option value="catalog">目录路径</option>
                                     <option value="file_extension">文件名后缀</option>
                                     <option th:if="${'tencent' == domain.route}" value="home_page">首页</option>
-                                    <option th:if="${'tencent' == domain.route}" value="all">所有文件</option>
+                                    <option th:if="${'tencent' == domain.route || #strings.startsWith(domain.route, 'self_hosted')}" value="all">所有文件</option>
                                     <option th:if="${'cdnetworks' == domain.route}" value="home_page">首页</option>
                                     <option th:if="${'cdnetworks' == domain.route}" value="all">所有文件</option>
                                     <!-- <option value="home_page">首页</option> -->
@@ -659,7 +659,7 @@
 
                     let match_type1 = $("#inputRuleTypes1 option:selected:checked").val()
                     if (match_type1 === 'all') {
-                        $('#inputRuleTypes1').attr("disabled", "disabled");
+                        $('#ruleContext1').val('');
                         $('#ruleContext1').attr("disabled", "disabled");
                         $('#ruleContext1').attr("placeholder", "");
                     }
@@ -694,6 +694,7 @@
                     // $('#urlParam1').val(source.url_parameter_type);
                     // $('#urlParamValue1').val(source.url_parameter_value);
                     $('#followOrigin1').prop('checked', source.follow_origin === 'on');
+                    dynamic();
 
                     // 设置缓存开关状态
                     if (source.ttl === null) {
@@ -1095,9 +1096,9 @@
     <script th:src="@{common/layer/layer.js}"></script>
     <script th:src="@{common/util/reg.js(v='20260624-cache-suffix')}"></script>
     <script th:src="@{common/custom.js(v='20260624-cache-suffix')}"></script>
-    <script th:src="@{common/custom_ceo.js(v='20260719-logout-fix')}"></script>
+    <script th:src="@{common/custom_ceo.js(v='20260725-provider-redaction')}"></script>
     <script th:src="@{common/custom_cmo.js}"></script>
-    <script th:src="@{common/custom_cto.js(v='20260712-eo-cache-rule')}"></script>
+    <script th:src="@{common/custom_cto.js(v='20260726-self-hosted-all-cache-rule')}"></script>
 
 
     <!-- JS Plugins Init. -->

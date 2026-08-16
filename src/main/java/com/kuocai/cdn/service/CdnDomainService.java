@@ -27,6 +27,7 @@ import com.kuocai.cdn.service.base.BaseService;
 import com.kuocai.cdn.service.base.VoData;
 import com.kuocai.cdn.util.Assert;
 import com.kuocai.cdn.util.SupportedVendorUtils;
+import com.kuocai.cdn.util.AliyunIcpComplianceProbe;
 import com.kuocai.cdn.vo.CdnDomainVo;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -48,6 +49,13 @@ import java.util.stream.Collectors;
 @Slf4j
 @Service
 public class CdnDomainService extends BaseService<CdnDomain> implements VoData<CdnDomain, CdnDomainVo> {
+
+    public static final String USER_DOMAIN_CONFIGURATION_FAILURE =
+            "域名配置失败，请检查域名、源站和 DNS 配置；如仍失败请联系管理员。";
+
+    private static final List<String> USER_HIDDEN_PROVIDER_FIELDS = Arrays.asList(
+            "route", "primaryRoute", "vendorAccountId", "vendorAccountName", "multiCdn",
+            "edgeOneIncluded", "cdnSupplier", "tencentCname", "tencentDnsId", "domainId");
 
     @Autowired
     private CdnDomainDao dao;
@@ -75,15 +83,50 @@ public class CdnDomainService extends BaseService<CdnDomain> implements VoData<C
      */
     @Override
     public JSONObject queryForDatatables(Long userId, DataTableQuery query) {
-        JSONObject jsonObject = null;
+        JSONObject jsonObject;
         if (Assert.isEmpty(userId)) {
             jsonObject = super.queryForDatatables(query);
         } else {
             jsonObject = super.queryForDatatables(userId, query);
         }
         JSONArray jsonArray = jsonObject.getJSONArray("data");
-        jsonObject.put("data", convert2Vo(jsonArray.toJavaList(CdnDomain.class)));
+        List<CdnDomainVo> rows = convert2Vo(jsonArray.toJavaList(CdnDomain.class));
+        if (Assert.isEmpty(userId)) {
+            jsonObject.put("data", rows);
+        } else {
+            jsonObject.put("data", rows.stream()
+                    .map(CdnDomainService::toUserVisibleDomainRow)
+                    .collect(Collectors.toList()));
+        }
         return jsonObject;
+    }
+
+    static JSONObject toUserVisibleDomainRow(CdnDomainVo source) {
+        if (source == null) {
+            return new JSONObject();
+        }
+        JSONObject row = (JSONObject) JSONObject.toJSON(source);
+        // FastJSON does not honor Jackson's ToStringSerializer annotation. Keep Snowflake IDs as
+        // strings so browsers never round them beyond JavaScript's safe integer range.
+        if (source.getId() != null) {
+            row.put("id", String.valueOf(source.getId()));
+        }
+        if (source.getUserId() != null) {
+            row.put("userId", String.valueOf(source.getUserId()));
+        }
+        boolean configurationRetryAllowed = CdnRoute.isSelfHosted(source.getRoute())
+                && "configure_failed".equals(source.getDomainStatus());
+        row.put("configurationRetryAllowed", configurationRetryAllowed);
+        boolean filingBlocked = AliyunIcpComplianceProbe.isBlockedReason(source.getFailureReason());
+        row.put("filingBlocked", filingBlocked);
+        if (filingBlocked) {
+            row.put("failureReason", AliyunIcpComplianceProbe.USER_MESSAGE);
+        } else if ("configure_failed".equals(source.getDomainStatus())
+                || Assert.notEmpty(source.getFailureReason())) {
+            row.put("failureReason", USER_DOMAIN_CONFIGURATION_FAILURE);
+        }
+        USER_HIDDEN_PROVIDER_FIELDS.forEach(row::remove);
+        return row;
     }
 
     public void clearFailureReason(Long domainId) {

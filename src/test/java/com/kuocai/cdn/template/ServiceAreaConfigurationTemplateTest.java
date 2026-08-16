@@ -56,6 +56,23 @@ class ServiceAreaConfigurationTemplateTest {
     }
 
     @Test
+    void websiteSettingsSupportWebsiteIconUrlAndSvgUpload() throws IOException {
+        String template = read("src/main/resources/templates/admin/settings/website-setting.html");
+        String script = read("src/main/resources/static/common/custom_cmo.js");
+
+        assertTrue(template.contains("id=\"websiteIconUrl\""));
+        assertTrue(template.contains("favicon.svg"));
+        assertTrue(template.contains("onclick=\"previewWebsiteIconUrl()\""));
+        assertTrue(template.contains("onclick=\"clearWebsiteIcon()\""));
+        assertTrue(template.contains("\".svg\""));
+        assertTrue(script.contains("function appendWebsiteIconFormData"));
+        assertTrue(script.contains("function handleWebsiteIconFileChange"));
+        assertTrue(script.contains("function handleWebsiteIconUrlInput"));
+        assertTrue(script.contains("function previewWebsiteIconUrl"));
+        assertTrue(script.contains("function clearWebsiteIcon"));
+    }
+
+    @Test
     void websiteSettingsSaveAlwaysShowsProgressAndKeepsFailureVisible() throws IOException {
         String template = read("src/main/resources/templates/admin/settings/website-setting.html");
         String script = read("src/main/resources/static/common/custom_cmo.js");
@@ -81,6 +98,14 @@ class ServiceAreaConfigurationTemplateTest {
         assertTrue(template.contains("id=\"nodeCacheCleanupMinHits\""));
         assertTrue(template.contains("detectedDisks"));
         assertTrue(template.contains("cacheDiskMount"));
+        assertTrue(template.contains("portForwardWarning"));
+        assertTrue(template.contains("CDN 服务正常"));
+
+        String portForwardTemplate = read(
+                "src/main/resources/templates/admin/domain/self-hosted-port-forward.html");
+        assertTrue(portForwardTemplate.contains("function ruleStatus"));
+        assertTrue(portForwardTemplate.contains("部分节点"));
+        assertTrue(portForwardTemplate.contains("deploymentReadyNodes"));
     }
 
     @Test
@@ -144,6 +169,44 @@ class ServiceAreaConfigurationTemplateTest {
         String headers = between(template, "<thead class=\"thead-light\">", "</thead>");
         assertEquals(11, count(columns, Pattern.compile("\\bdata\\s*:")));
         assertEquals(11, count(headers, Pattern.compile("<th(?:\\s|>)")));
+    }
+
+    @Test
+    void userDomainListDoesNotExposeProviderOrRouteDetails() throws IOException {
+        String template = read("src/main/resources/templates/user/domain/domain-list.html");
+        String columns = between(template, "columns: [", "columnDefs:");
+        String headers = between(template, "<thead class=\"thead-light\">", "</thead>");
+
+        assertFalse(template.contains("<th>厂商</th>"));
+        assertFalse(template.contains("routeDisplayName"));
+        assertFalse(template.contains("{data: 'route'"));
+        assertFalse(template.contains("row.route"));
+        assertFalse(template.contains("腾讯云 EdgeOne"));
+        assertFalse(template.contains("自建 CDN"));
+        assertTrue(template.contains("row.configurationRetryAllowed === true"));
+        assertTrue(template.contains("20260725-provider-redaction"));
+        assertEquals(8, count(columns, Pattern.compile("\\bdata\\s*:")));
+        assertEquals(8, count(headers, Pattern.compile("<th(?:\\s|>)")));
+    }
+
+    @Test
+    void userFacingDomainPagesUseProviderNeutralLabels() throws IOException {
+        String create = read("src/main/resources/templates/admin/domain/domain-create.html");
+        String access = read("src/main/resources/templates/admin/domain/domain-setting-access.html");
+        String origin = read("src/main/resources/templates/admin/domain/domain-setting-origin.html");
+        String script = read("src/main/resources/static/common/custom_ceo.js");
+
+        assertFalse(create.contains("EdgeOne根域名额度"));
+        assertFalse(create.contains("加速区域线路"));
+        assertFalse(create.contains("配置线路组"));
+        assertFalse(create.contains("<th scope=\"col\">厂商账号</th>"));
+        assertTrue(create.contains("loginUserRoleCode == 'admin'"));
+        assertFalse(create.contains("加速域名额度"));
+        assertFalse(access.contains("EdgeOne 安全防护策略"));
+        assertFalse(access.contains("对接腾讯云 EdgeOne"));
+        assertFalse(origin.contains("开启后，EdgeOne 回源"));
+        assertTrue(script.contains("正在向加速平台提交配置"));
+        assertFalse(script.contains("购买加速域名额度"));
     }
 
     private String read(String path) throws IOException {

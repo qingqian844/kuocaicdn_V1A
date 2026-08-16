@@ -152,12 +152,6 @@ public class SysConfigService extends BaseService<SysConfig> {
             case ConfigBizTypeConstants.WEBSITE_FOOTER_CODE_CONFIG:
                 SystemConfig.websiteFooterCodeConfig = getPlainConfigContentVo(WebsiteFooterCodeConfigVo.class, ConfigBizTypeConstants.WEBSITE_FOOTER_CODE_CONFIG);
                 break;
-            case ConfigBizTypeConstants.ALIPAY_CONFIG:
-                SystemConfig.aliPayConfig = getConfigContentVo(AliPayConfigVo.class, ConfigBizTypeConstants.ALIPAY_CONFIG);
-                break;
-            case ConfigBizTypeConstants.WECHAT_CONFIG:
-                SystemConfig.weChatConfig = getConfigContentVo(WeChatConfigVo.class, ConfigBizTypeConstants.WECHAT_CONFIG);
-                break;
             case ConfigBizTypeConstants.WECHAT_CODE_CONFIG:
                 SystemConfig.weChatCodeConfig = getConfigContentVo(WeChatCodeConfigVo.class, ConfigBizTypeConstants.WECHAT_CODE_CONFIG);
                 break;

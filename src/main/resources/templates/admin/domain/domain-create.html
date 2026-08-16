@@ -254,7 +254,7 @@
                         <!-- Body -->
                         <div class="card-body">
                             <div class="alert alert-danger" th:if="${routeAvailable == false}">
-                                当前没有可用的加速区域线路，请联系管理员配置线路组。
+                                当前没有可用的加速服务，请联系管理员。
                             </div>
                             <!-- Form -->
                             <div class="mb-4">
@@ -321,14 +321,14 @@
                             <div class="row mb-4">
                                 <label class="form-label">加速区域</label>
                                 <div class="input-group input-group-sm-vertical"
-                                     th:with="currentWebsiteName=${openAgent and agentConfig != null and !#strings.isEmpty(agentConfig.websiteName) ? agentConfig.websiteName : websiteBaseConfig.websiteName}">
+                                     th:with="currentWebsiteName=${websiteBaseConfig.websiteName}">
                                     <label class="form-control" for="serviceAreaMainlandChina" th:if="${allowMainland}">
                                     <span class="form-check">
                                         <input type="radio" class="form-check-input" name="serviceArea"
                                                id="serviceAreaMainlandChina" th:checked="${allowMainland}" value="mainland_china">
                                         <span class="form-check-label">中国大陆可用区</span>
                                         <i class="bi-question-circle text-body ms-1"
-                                           th:title="|${currentWebsiteName}境内线路组|"></i>
+                                           th:title="|${currentWebsiteName}境内加速服务|"></i>
                                     </span>
                                     </label>
                                     <label class="form-control" for="serviceAreaOutSideMainlandChina" th:if="${allowOverseas}">
@@ -338,7 +338,7 @@
                                                th:checked="${!allowMainland and allowOverseas}" value="outside_mainland_china">
                                         <span class="form-check-label">全球可用区（不含中国大陆）</span>
                                         <i class="bi-question-circle text-body ms-1"
-                                           th:title="|${currentWebsiteName}境外线路组|"></i>
+                                           th:title="|${currentWebsiteName}境外加速服务|"></i>
                                     </span>
                                     </label>
                                     <label class="form-control" for="serviceAreaGlobal" th:if="${allowGlobal}">
@@ -347,7 +347,7 @@
                                                th:checked="${!allowMainland and !allowOverseas and allowGlobal}" value="global">
                                         <span class="form-check-label">全球可用区</span>
                                         <i class="bi-question-circle text-body ms-1"
-                                           th:title="|${currentWebsiteName}全球线路组|"></i>
+                                           th:title="|${currentWebsiteName}全球加速服务|"></i>
                                     </span>
                                     </label>
                                 </div>
@@ -423,7 +423,7 @@
                                     <label class="form-label" for="originHost">回源HOST</label>
                                     <input id="originHost" class="form-control" placeholder="不填则默认使用加速域名">
                                 </div>
-                                <div class="form-text">EdgeOne 创建时会同步设置回源协议及端口；权重和回源HOST为预留配置项，可在域名配置页继续调整。</div>
+                                <div class="form-text">创建时会同步设置回源协议及端口；权重和回源HOST为预留配置项，可在域名配置页继续调整。</div>
                             </div>
                             <!-- End Row -->
                         </div>
@@ -475,7 +475,7 @@
                                             <table class="table">
                                                 <thead>
                                                     <tr>
-                                                        <th scope="col">厂商账号</th>
+                                                        <th scope="col" th:if="${loginUserRoleCode == 'admin'}">加速平台</th>
                                                         <th scope="col">主机记录</th>
                                                         <th scope="col">记录类型</th>
                                                         <th scope="col">记录值</th>
@@ -483,7 +483,7 @@
                                                 </thead>
                                                 <tbody class="txt-verify-records">
                                                     <tr>
-                                                        <td><span class="txt-target-name">-</span></td>
+                                                        <td th:if="${loginUserRoleCode == 'admin'}"><span class="txt-target-name">-</span></td>
                                                         <td><span class="txt-sub-domain">-</span></td>
                                                         <td><span class="txt-record-type">-</span></td>
                                                         <td><span class="txt-record">-</span></td>
@@ -557,7 +557,7 @@
     <script th:src="@{common/layer/layer.js}"></script>
     <script th:src="@{common/util/reg.js}"></script>
     <script th:src="@{common/custom.js}"></script>
-    <script th:src="@{common/custom_ceo.js(v='20260719-area-route-policy')}"></script>
+    <script th:src="@{common/custom_ceo.js(v='20260725-provider-redaction')}"></script>
     <script th:src="@{common/custom_cmo.js}"></script>
     <script th:src="@{common/custom_cto.js(v='20260624-free-package2')}"></script>
 

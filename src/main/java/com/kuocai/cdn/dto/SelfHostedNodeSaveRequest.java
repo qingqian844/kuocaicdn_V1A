@@ -24,6 +24,8 @@ public class SelfHostedNodeSaveRequest {
     private Long groupId;
     private List<Long> groupIds;
     private String cacheDiskMount;
+    private String cacheStorageKey;
+    private Integer cacheStorageWriter;
     private Integer cacheMaxSizeGb;
     private Integer cacheCleanupEnabled;
     private Integer cacheCleanupAgeDays;

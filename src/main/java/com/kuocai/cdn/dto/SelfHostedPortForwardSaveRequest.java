@@ -11,6 +11,7 @@ public class SelfHostedPortForwardSaveRequest {
     private Integer listenPort;
     private String originHost;
     private Integer originPort;
+    private Boolean proxyProtocolEnabled;
     private Long nodeGroupId;
     private String status;
     private String remark;

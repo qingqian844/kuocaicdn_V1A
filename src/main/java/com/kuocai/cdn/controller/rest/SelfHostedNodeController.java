@@ -141,10 +141,11 @@ public class SelfHostedNodeController extends BaseController {
     @AuthorLimiter
     @RateLimiter
     @PostMapping("install")
-    @SysLog(module = "系统设置", describe = "安装自建CDN节点Agent")
     public RespResult install(Long id, HttpServletRequest request) {
         try {
-            return RespResult.success(installService.install(id, controlPlaneUrl(request)));
+            String transientPassword = request.getParameter("sshPassword");
+            return RespResult.success(installService.install(
+                    id, controlPlaneUrl(request), transientPassword));
         } catch (BusinessException e) {
             return RespResult.fail(e.getMessage());
         }

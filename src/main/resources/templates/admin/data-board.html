@@ -88,6 +88,16 @@
             line-height: 1.4;
         }
 
+        /* Keep the administrator user switch searchable even when unrelated page widgets fail. */
+        .data-board-user-select.ts-wrapper .dropdown-input-wrap,
+        .data-board-user-select.ts-wrapper .dropdown-input {
+            display: block !important;
+        }
+
+        .data-board-user-select.ts-wrapper .dropdown-input {
+            min-height: 2.5rem;
+        }
+
         @media (max-width: 767.98px) {
             .statistics-loading-mask {
                 padding: 4rem 1rem 0;
@@ -295,9 +305,12 @@
                         <div class="col-auto">
                             <!-- Select -->
                             <div class="tom-select-custom tom-select-custom-end">
-                                <select id="dataUserId" class="js-select js-datatable-filter form-select form-select-sm form-select-borderless" autocomplete="off" data-hs-tom-select-options='{
-
-                                  "dropdownWidth": "20rem"
+                                <select id="dataUserId" class="data-board-user-select js-datatable-filter form-select form-select-sm form-select-borderless" autocomplete="off" data-hs-tom-select-options='{
+                                  "dropdownWidth": "24rem",
+                                  "searchInDropdown": true,
+                                  "searchField": ["text"],
+                                  "hideSearch": false,
+                                  "placeholder": "搜索用户名、手机号或邮箱"
                                 }' onchange="changeUserDataBoard()">
                                     <option value="all" selected>全部</option>
                                     <option th:selected="${userId==user.id}" th:value="${user.id}" th:each="user: ${users}">
@@ -1304,6 +1317,8 @@
 
 <!-- JS Plugins Init. -->
 <script>
+    let statisticsRequestId = 0;
+
     $(document).on('ready', function() {
 
         // INITIALIZATION OF DATATABLES
@@ -1371,9 +1386,13 @@
                     return;
                 }
             }
+            const requestId = ++statisticsRequestId;
             setStatisticsLoading(true);
             try {
             let result = await queryStatistics(startTime, endTime, $('#selectDomains').attr('domains'), 'All', '[[${userId}]]');
+            if (requestId !== statisticsRequestId) {
+                return;
+            }
             if (result) {
                 let resource = result.Resource;
                 let visits = result.Visits;
@@ -1430,8 +1449,12 @@
                 visitsFluxChart.update();
 
                 // 更新状态码数据
-                let d = httpCodeStatus.status_summary
-                let bsD = httpCodeStatus.bs_status_summary
+                const normalizeSeries = (series, length) => Array.from(
+                    {length: length},
+                    (_, index) => Array.isArray(series) && series[index] != null ? series[index] : 0
+                );
+                const d = normalizeSeries(httpCodeStatus.status_summary, 4);
+                const bsD = normalizeSeries(httpCodeStatus.bs_status_summary, 4);
                 $('#status-2xx').text(d[0]);
                 $('#status-3xx').text(d[1]);
                 $('#status-4xx').text(d[2]);
@@ -1442,18 +1465,18 @@
                 $('#bs-status-5xx').text(bsD[3]);
 
                 const detailChart = HSCore.components.HSChartJS.getItem('statusDetailChart');
-                detailChart.data.datasets[0].data = httpCodeStatus.status_detail[0];
-                detailChart.data.datasets[1].data = httpCodeStatus.status_detail[1];
-                detailChart.data.datasets[2].data = httpCodeStatus.status_detail[2];
-                detailChart.data.datasets[3].data = httpCodeStatus.status_detail[3];
+                detailChart.data.datasets[0].data = normalizeSeries(httpCodeStatus.status_detail?.[0], labels.length);
+                detailChart.data.datasets[1].data = normalizeSeries(httpCodeStatus.status_detail?.[1], labels.length);
+                detailChart.data.datasets[2].data = normalizeSeries(httpCodeStatus.status_detail?.[2], labels.length);
+                detailChart.data.datasets[3].data = normalizeSeries(httpCodeStatus.status_detail?.[3], labels.length);
                 detailChart.data.labels = labels;
                 detailChart.update();
 
                 const bsDetailChart = HSCore.components.HSChartJS.getItem('bsStatusDetailChart');
-                bsDetailChart.data.datasets[0].data = httpCodeStatus.bs_status_detail[0];
-                bsDetailChart.data.datasets[1].data = httpCodeStatus.bs_status_detail[1];
-                bsDetailChart.data.datasets[2].data = httpCodeStatus.bs_status_detail[2];
-                bsDetailChart.data.datasets[3].data = httpCodeStatus.bs_status_detail[3];
+                bsDetailChart.data.datasets[0].data = normalizeSeries(httpCodeStatus.bs_status_detail?.[0], labels.length);
+                bsDetailChart.data.datasets[1].data = normalizeSeries(httpCodeStatus.bs_status_detail?.[1], labels.length);
+                bsDetailChart.data.datasets[2].data = normalizeSeries(httpCodeStatus.bs_status_detail?.[2], labels.length);
+                bsDetailChart.data.datasets[3].data = normalizeSeries(httpCodeStatus.bs_status_detail?.[3], labels.length);
                 bsDetailChart.data.labels = labels;
                 bsDetailChart.update();
 
@@ -1480,10 +1503,14 @@
                 // topReqNumUri.draw();
             }
             } catch (error) {
-                console.error('Load statistics failed', error);
-                layerFail('数据加载失败，请稍后重试');
+                if (requestId === statisticsRequestId) {
+                    console.error('Load statistics failed', error);
+                    layerFail('数据加载失败，请稍后重试');
+                }
             } finally {
-                setStatisticsLoading(false);
+                if (requestId === statisticsRequestId) {
+                    setStatisticsLoading(false);
+                }
             }
 
         }
@@ -1510,6 +1537,14 @@
             }
         }, cbFlux);
 
+        window.reloadDataBoardStatistics = function() {
+            const picker = $('#daterangepicker-predefined').data('daterangepicker');
+            if (!picker) {
+                return;
+            }
+            return cbFlux(picker.startDate.clone(), picker.endDate.clone());
+        };
+
         var start = moment();
         var end = moment();
         cbFlux(start, end);
@@ -1529,12 +1564,36 @@
         $('#selectDomains').text(`已选择${domains.length}条域名`);
         $('#selectDomains').attr('domains', domains);
         $('#close').click();
+        if (typeof window.reloadDataBoardStatistics === 'function') {
+            window.reloadDataBoardStatistics();
+        }
     }
 </script>
 
 
 <!-- JS Plugins Init. -->
 <script>
+    (function() {
+        let initialized = false;
+
+        function initializeDataBoardUserSelect() {
+            if (initialized) {
+                return;
+            }
+            initialized = true;
+
+            // Initialize independently so another dashboard widget cannot leave a native,
+            // non-searchable select behind.
+            HSCore.components.HSTomSelect.init('.data-board-user-select')
+        }
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', initializeDataBoardUserSelect, {once: true})
+        } else {
+            initializeDataBoardUserSelect()
+        }
+    })()
+
     (function() {
         window.onload = function() {
 

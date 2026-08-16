@@ -342,6 +342,7 @@ public class DomainSettingsPageController extends BaseController {
             return domainConfigNotReadyRedirect(cdnDomainVo, e);
         }
         map.put("domain", cdnDomainVo);
+        map.put("isAdmin", isAdmin());
         return "admin/domain/domain-setting-higher";
     }
 

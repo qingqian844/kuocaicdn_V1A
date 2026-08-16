@@ -1,4 +1,4 @@
--- KuocaiCDN K2.1.4.0 open source clean installation database
+-- KuocaiCDN K2.2.1.0 open source clean installation database
 -- Schema plus required initial settings only; no production business data or credentials.
 
 
@@ -386,6 +386,34 @@ LOCK TABLES `self_hosted_group_node` WRITE;
 /*!40000 ALTER TABLE `self_hosted_group_node` DISABLE KEYS */;
 /*!40000 ALTER TABLE `self_hosted_group_node` ENABLE KEYS */;
 UNLOCK TABLES;
+DROP TABLE IF EXISTS `self_hosted_port_forward`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8 */;
+CREATE TABLE `self_hosted_port_forward` (
+  `id` bigint(20) NOT NULL AUTO_INCREMENT,
+  `user_id` bigint(20) NOT NULL,
+  `rule_name` varchar(128) NOT NULL,
+  `protocol` varchar(8) NOT NULL,
+  `listen_port` int(11) NOT NULL,
+  `origin_host` varchar(255) NOT NULL,
+  `origin_port` int(11) NOT NULL,
+  `proxy_protocol_enabled` tinyint(4) NOT NULL DEFAULT '0',
+  `node_group_id` bigint(20) NOT NULL,
+  `status` varchar(32) NOT NULL DEFAULT 'enabled',
+  `remark` varchar(512) DEFAULT NULL,
+  `create_time` datetime DEFAULT CURRENT_TIMESTAMP,
+  `update_time` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_self_hosted_port_forward_group_port` (`node_group_id`,`protocol`,`listen_port`),
+  KEY `idx_self_hosted_port_forward_user` (`user_id`,`status`),
+  KEY `idx_self_hosted_port_forward_group` (`node_group_id`,`status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+LOCK TABLES `self_hosted_port_forward` WRITE;
+/*!40000 ALTER TABLE `self_hosted_port_forward` DISABLE KEYS */;
+/*!40000 ALTER TABLE `self_hosted_port_forward` ENABLE KEYS */;
+UNLOCK TABLES;
 DROP TABLE IF EXISTS `self_hosted_node`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8 */;
@@ -415,6 +443,9 @@ CREATE TABLE `self_hosted_node` (
   `tx_rate_bps` bigint(20) NOT NULL DEFAULT '0',
   `cache_bytes` bigint(20) NOT NULL DEFAULT '0',
   `cache_disk_mount` varchar(512) NOT NULL DEFAULT '/',
+  `cache_storage_key` varchar(128) DEFAULT NULL,
+  `cache_storage_writer` tinyint(4) NOT NULL DEFAULT '0',
+  `cache_local_fallback` tinyint(4) NOT NULL DEFAULT '0',
   `cache_max_size_gb` int(11) NOT NULL DEFAULT '50',
   `cache_cleanup_enabled` tinyint(4) NOT NULL DEFAULT '1',
   `cache_cleanup_age_days` int(11) NOT NULL DEFAULT '7',
@@ -426,7 +457,9 @@ CREATE TABLE `self_hosted_node` (
   `update_time` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_self_hosted_node_endpoint` (`host`,`ssh_port`),
-  KEY `idx_self_hosted_node_status` (`enabled`,`status`,`last_heartbeat`)
+  KEY `idx_self_hosted_node_status` (`enabled`,`status`,`last_heartbeat`),
+  KEY `idx_self_hosted_node_cache_storage` (`cache_storage_key`,`enabled`),
+  KEY `idx_self_hosted_node_cache_writer` (`cache_storage_key`,`cache_storage_writer`,`enabled`,`status`,`last_heartbeat`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
@@ -455,6 +488,61 @@ CREATE TABLE `self_hosted_node_event` (
 LOCK TABLES `self_hosted_node_event` WRITE;
 /*!40000 ALTER TABLE `self_hosted_node_event` DISABLE KEYS */;
 /*!40000 ALTER TABLE `self_hosted_node_event` ENABLE KEYS */;
+UNLOCK TABLES;
+DROP TABLE IF EXISTS `self_hosted_statistics_batch`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8 */;
+CREATE TABLE `self_hosted_statistics_batch` (
+  `id` bigint(20) NOT NULL AUTO_INCREMENT,
+  `node_id` bigint(20) NOT NULL,
+  `batch_id` varchar(64) NOT NULL,
+  `create_time` datetime DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_self_hosted_statistics_batch` (`node_id`,`batch_id`),
+  KEY `idx_self_hosted_statistics_batch_time` (`create_time`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+LOCK TABLES `self_hosted_statistics_batch` WRITE;
+/*!40000 ALTER TABLE `self_hosted_statistics_batch` DISABLE KEYS */;
+/*!40000 ALTER TABLE `self_hosted_statistics_batch` ENABLE KEYS */;
+UNLOCK TABLES;
+DROP TABLE IF EXISTS `self_hosted_domain_metric`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8 */;
+CREATE TABLE `self_hosted_domain_metric` (
+  `id` bigint(20) NOT NULL AUTO_INCREMENT,
+  `node_id` bigint(20) NOT NULL,
+  `domain_name` varchar(255) NOT NULL,
+  `bucket_start` datetime NOT NULL,
+  `edge_bytes` bigint(20) NOT NULL DEFAULT '0',
+  `origin_bytes` bigint(20) NOT NULL DEFAULT '0',
+  `hit_bytes` bigint(20) NOT NULL DEFAULT '0',
+  `peak_bandwidth_bps` bigint(20) NOT NULL DEFAULT '0',
+  `peak_origin_bandwidth_bps` bigint(20) NOT NULL DEFAULT '0',
+  `request_count` bigint(20) NOT NULL DEFAULT '0',
+  `hit_count` bigint(20) NOT NULL DEFAULT '0',
+  `origin_request_count` bigint(20) NOT NULL DEFAULT '0',
+  `origin_failure_count` bigint(20) NOT NULL DEFAULT '0',
+  `status_2xx` bigint(20) NOT NULL DEFAULT '0',
+  `status_3xx` bigint(20) NOT NULL DEFAULT '0',
+  `status_4xx` bigint(20) NOT NULL DEFAULT '0',
+  `status_5xx` bigint(20) NOT NULL DEFAULT '0',
+  `origin_status_2xx` bigint(20) NOT NULL DEFAULT '0',
+  `origin_status_3xx` bigint(20) NOT NULL DEFAULT '0',
+  `origin_status_4xx` bigint(20) NOT NULL DEFAULT '0',
+  `origin_status_5xx` bigint(20) NOT NULL DEFAULT '0',
+  `update_time` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_self_hosted_domain_metric` (`node_id`,`domain_name`,`bucket_start`),
+  KEY `idx_self_hosted_domain_metric_query` (`domain_name`,`bucket_start`),
+  KEY `idx_self_hosted_domain_metric_time` (`bucket_start`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+LOCK TABLES `self_hosted_domain_metric` WRITE;
+/*!40000 ALTER TABLE `self_hosted_domain_metric` DISABLE KEYS */;
+/*!40000 ALTER TABLE `self_hosted_domain_metric` ENABLE KEYS */;
 UNLOCK TABLES;
 DROP TABLE IF EXISTS `self_hosted_node_metric`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
@@ -493,6 +581,7 @@ CREATE TABLE `self_hosted_node_group` (
   `cname_label` varchar(64) NOT NULL,
   `coverage` varchar(32) NOT NULL DEFAULT 'legacy',
   `dns_record_ids` longtext,
+  `shared_cache_enabled` tinyint(4) NOT NULL DEFAULT '0',
   `is_default` tinyint(4) NOT NULL DEFAULT '0',
   `status` varchar(32) NOT NULL DEFAULT 'enabled',
   `remark` varchar(512) DEFAULT NULL,
@@ -527,7 +616,7 @@ CREATE TABLE `sys_config` (
 
 LOCK TABLES `sys_config` WRITE;
 /*!40000 ALTER TABLE `sys_config` DISABLE KEYS */;
-INSERT INTO `sys_config` (`id`, `biz_type`, `config_content`, `create_by`, `update_by`, `create_time`, `update_time`) VALUES (1,'website_base_config','{\"websiteName\":\"CDN Management System\",\"websiteAnnouncement\":\"\",\"defaultFlowPrice\":100,\"icpNumber\":\"\",\"websiteIconImg\":\"\",\"defaultAvatarImg\":\"/common/default-avatar.png\",\"adminPath\":\"kuocaiadmin\",\"websiteLogoImg\":\"\",\"wechatQrCodeImg\":\"\",\"qqGroupQrCodeImg\":\"\",\"expireTime\":30,\"maxDomainCount\":10,\"maxDomainCountProxy\":100,\"inviteRewardGb\":0,\"invitedRewardGb\":0,\"monthGiftGb\":0,\"edgeoneDomainQuotaEnabled\":false,\"edgeoneFreeDomainQuota\":1,\"edgeoneDomainQuotaPrice\":30,\"edgeoneDomainQuotaValidDays\":30,\"defaultUserRoute\":\"tencent\",\"httpsRequestFeeEnabled\":false,\"httpsRequestFeeRoutes\":\"\",\"httpsRequestFeeUnitCount\":10000,\"httpsRequestFeeUnitPrice\":0}',1,1,'2026-07-17 23:38:33','2026-07-17 23:38:33');
+INSERT INTO `sys_config` (`id`, `biz_type`, `config_content`, `create_by`, `update_by`, `create_time`, `update_time`) VALUES (1,'website_base_config','{\"websiteName\":\"CDN Management System\",\"websiteAnnouncement\":\"\",\"defaultFlowPrice\":100,\"icpNumber\":\"\",\"websiteIconImg\":\"\",\"defaultAvatarImg\":\"/common/default-avatar.png\",\"adminPath\":\"kuocaiadmin\",\"websiteLogoImg\":\"\",\"wechatQrCodeImg\":\"\",\"qqGroupQrCodeImg\":\"\",\"expireTime\":30,\"maxDomainCount\":10,\"defaultUserRoute\":\"tencent\",\"httpsRequestFeeEnabled\":false,\"httpsRequestFeeRoutes\":\"\",\"httpsRequestFeeUnitCount\":10000,\"httpsRequestFeeUnitPrice\":0}',1,1,'2026-08-16 00:00:00','2026-08-16 00:00:00');
 INSERT INTO `sys_config` (`id`, `biz_type`, `config_content`, `create_by`, `update_by`, `create_time`, `update_time`) VALUES (2,'website_permission_config','{\"forceRealAuthentication\":false,\"forceBindingTel\":false,\"closeRegister\":false}',1,1,'2026-07-17 23:38:33','2026-07-17 23:38:33');
 INSERT INTO `sys_config` (`id`, `biz_type`, `config_content`, `create_by`, `update_by`, `create_time`, `update_time`) VALUES (3,'website_agreement_config','{\"agreementInfo\":\"\"}',1,1,'2026-07-17 23:38:33','2026-07-17 23:38:33');
 INSERT INTO `sys_config` (`id`, `biz_type`, `config_content`, `create_by`, `update_by`, `create_time`, `update_time`) VALUES (4,'website_home_code_config','{\"enabled\":false,\"htmlCode\":\"\"}',1,1,'2026-07-17 23:38:33','2026-07-17 23:38:33');

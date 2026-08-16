@@ -1,5 +1,6 @@
 package com.kuocai.cdn.vo;
 
+import com.kuocai.cdn.api.DomainAdvancedInfo;
 import com.kuocai.cdn.api.huawei.cdn.dto.CompressDTO;
 import com.kuocai.cdn.api.huawei.cdn.dto.ErrorCodeRedirectRulesDTO;
 import com.kuocai.cdn.api.huawei.cdn.dto.HttpResponseHeaderDTO;
@@ -28,6 +29,8 @@ public class SettingHigherVo {
      * 智能压缩
      */
     private CompressDTO compress;
+
+    private DomainAdvancedInfo.AttackProtection attackProtection;
 
     /**
      * HTTP header配置信息

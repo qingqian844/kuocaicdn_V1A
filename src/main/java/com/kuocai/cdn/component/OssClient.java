@@ -25,6 +25,7 @@ import java.text.DecimalFormat;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -131,6 +132,29 @@ public class OssClient {
                 .bucket(bucketName)
                 .object(objectName)
                 .build());
+    }
+
+    /**
+     * Only image objects are exposed through the public same-origin image endpoint.
+     * Work-order files continue to use the authenticated attachment endpoint.
+     */
+    public boolean isPublicImageObjectName(String objectName) {
+        if (!isSafeObjectName(objectName)) {
+            return false;
+        }
+        int dotIndex = objectName.lastIndexOf('.');
+        if (dotIndex <= 0 || dotIndex == objectName.length() - 1) {
+            return false;
+        }
+        String extension = objectName.substring(dotIndex + 1).toLowerCase(Locale.ROOT);
+        return "png".equals(extension)
+                || "jpg".equals(extension)
+                || "jpeg".equals(extension)
+                || "gif".equals(extension)
+                || "webp".equals(extension)
+                || "bmp".equals(extension)
+                || "svg".equals(extension)
+                || "ico".equals(extension);
     }
 
     private boolean objectExists(String objectName) throws Exception {

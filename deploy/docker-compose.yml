@@ -4,6 +4,7 @@ services:
   app:
     image: eclipse-temurin:8-jre-jammy
     container_name: kuocai-cdn-app
+    working_dir: /app
     env_file:
       - env/app.env
     command: ["java", "-XX:+UseG1GC", "-XX:MaxRAMPercentage=75", "-Djava.security.egd=file:/dev/./urandom", "-jar", "/app/kuocai-cdn.jar"]

@@ -80,7 +80,7 @@ public class MvcConfig implements WebMvcConfigurer, ErrorPageRegistrar {
                         "/login/**", "/admin-login", "/user-login", "/register", "/register-email", "/forget", "/SysUser/registerUser", "/SysUser/registerUserByEmail", "/sign", "/MP_verify_uTqpCgnxTUMc708G.txt", "/robots.txt", "/getWechatQrCode", "/wechatBinding", "/wechatOpenIdLogin", "/kuocaiadmin",
                         "/FaceCertifyVerify/i/**", "/api/**", "/internal/scdn/**",
                         "/400", "/401", "/403", "/404", "/500", "/banned",
-                        "/**/front/**", "/**/dashboard/assets/**", "/**/common/**")
+                        "/image/**", "/**/front/**", "/**/dashboard/assets/**", "/**/common/**")
                 .order(1);
         // 注册支付拦截器
         // 权限拦截器

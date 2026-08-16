@@ -73,6 +73,7 @@ public class SelfHostedPortForwardService {
             SelfHostedNodeGroup group = groupDao.selectById(rule.getNodeGroupId());
             item.put("nodeGroupName", group == null ? "已删除节点组" : group.getGroupName());
             item.put("coverage", group == null ? null : group.getCoverage());
+            appendDeploymentStatus(item, rule.getNodeGroupId());
             result.add(item);
         }
         return result;
@@ -143,6 +144,7 @@ public class SelfHostedPortForwardService {
         if ("enabled".equals(status)) {
             ensureHasEnabledNode(groupId);
             ensureNoConflict(request.getId(), groupId, request.getProtocol().trim().toLowerCase(), request.getListenPort());
+            ensurePortForwardReady(groupId);
         }
         Date now = new Date();
         if (existing == null) {
@@ -156,6 +158,7 @@ public class SelfHostedPortForwardService {
         existing.setListenPort(request.getListenPort());
         existing.setOriginHost(request.getOriginHost().trim());
         existing.setOriginPort(request.getOriginPort());
+        existing.setProxyProtocolEnabled(Boolean.TRUE.equals(request.getProxyProtocolEnabled()) ? 1 : 0);
         existing.setNodeGroupId(groupId);
         existing.setStatus(status);
         existing.setRemark(trim(request.getRemark()));
@@ -182,6 +185,7 @@ public class SelfHostedPortForwardService {
             }
             ensureHasEnabledNode(rule.getNodeGroupId());
             ensureNoConflict(rule.getId(), rule.getNodeGroupId(), rule.getProtocol(), rule.getListenPort());
+            ensurePortForwardReady(rule.getNodeGroupId());
         }
         rule.setStatus(enabled ? "enabled" : "disabled");
         rule.setUpdateTime(new Date());
@@ -272,6 +276,47 @@ public class SelfHostedPortForwardService {
             }
         }
         throw new BusinessException("节点组暂未配置启用节点");
+    }
+
+    private void ensurePortForwardReady(Long groupId) throws BusinessException {
+        List<String> unavailableNodes = new ArrayList<>();
+        for (SelfHostedGroupNode relation : groupNodeDao.selectList(
+                new QueryWrapper<SelfHostedGroupNode>().eq("group_id", groupId))) {
+            SelfHostedNode node = nodeDao.selectById(relation.getNodeId());
+            if (node == null || (node.getEnabled() != null && node.getEnabled() == 0)) {
+                continue;
+            }
+            String warning = SelfHostedCdnService.portForwardCompatibilityWarning(node);
+            if (!Assert.isEmpty(warning)) {
+                unavailableNodes.add(Assert.isEmpty(node.getNodeName())
+                        ? String.valueOf(node.getHost()) : node.getNodeName());
+            }
+        }
+        if (!unavailableNodes.isEmpty()) {
+            String names = String.join("、", unavailableNodes.subList(0, Math.min(3, unavailableNodes.size())));
+            throw new BusinessException("节点组中有 " + unavailableNodes.size()
+                    + " 台节点暂不支持端口转发，请在节点管理中重新填写 SSH 密码并安装 Agent：" + names);
+        }
+    }
+
+    private void appendDeploymentStatus(JSONObject item, Long groupId) {
+        int totalNodes = 0;
+        int readyNodes = 0;
+        for (SelfHostedGroupNode relation : groupNodeDao.selectList(
+                new QueryWrapper<SelfHostedGroupNode>().eq("group_id", groupId))) {
+            SelfHostedNode node = nodeDao.selectById(relation.getNodeId());
+            if (node == null || (node.getEnabled() != null && node.getEnabled() == 0)) {
+                continue;
+            }
+            totalNodes++;
+            if (Assert.isEmpty(SelfHostedCdnService.portForwardCompatibilityWarning(node))) {
+                readyNodes++;
+            }
+        }
+        item.put("deploymentTotalNodes", totalNodes);
+        item.put("deploymentReadyNodes", readyNodes);
+        item.put("deploymentStatus", readyNodes == totalNodes && totalNodes > 0
+                ? "ready" : (readyNodes > 0 ? "partial" : "unavailable"));
     }
 
     private void ensureNoConflict(Long ruleId, Long groupId, String protocol, Integer port) throws BusinessException {

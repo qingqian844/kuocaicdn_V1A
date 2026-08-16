@@ -13,7 +13,7 @@
 Put the open-source JAR in:
 
 ```text
-packages/KuocaiCDN-K2.1.4.0.jar
+packages/KuocaiCDN-K2.2.1.0.jar
 ```
 
 The JAR filename can be arbitrary. Do not create `env/app.env` manually; the installer generates it.

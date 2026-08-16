@@ -193,6 +193,8 @@ public class TencentEdgeOneDomainServiceImpl extends AbstractUnsupportedCdnPlatf
     private static final String EO_SECURITY_MODULE_RATE_LIMITING = "rate-limiting-rules";
     private static final String EO_SECURITY_MODULE_EXCEPTION_RULES = "exception-rules";
     private static final String EO_URL_AUTH_PARAM = "sign";
+    private static final int ORIGIN_CONFIG_READBACK_ATTEMPTS = 8;
+    private static final long ORIGIN_CONFIG_READBACK_INTERVAL_MS = 750L;
     private static final Pattern CONDITION_VALUE_PATTERN = Pattern.compile("'((?:\\\\'|[^'])*)'");
     private static final Pattern QUERY_PARAMETER_PATTERN = Pattern.compile("^[A-Za-z0-9_]+$");
     private final Map<String, Object> domainCreateLocks = new ConcurrentHashMap<>();
@@ -673,7 +675,8 @@ public class TencentEdgeOneDomainServiceImpl extends AbstractUnsupportedCdnPlatf
         }
         CdnDomainSources back = config.getBack();
         String backupOrigin = back == null ? null : back.getIpOrDomain();
-        AccelerationDomain domain = getAccelerationDomain(cdnDomain.getDomainName());
+        String zoneId = getZoneId(cdnDomain);
+        AccelerationDomain domain = getAccelerationDomainByZoneId(zoneId, cdnDomain.getDomainName());
         if (domain == null) {
             throw new BusinessException("获取腾讯云 EdgeOne 域名信息失败，域名不存在");
         }
@@ -681,7 +684,23 @@ public class TencentEdgeOneDomainServiceImpl extends AbstractUnsupportedCdnPlatf
         String origin = firstOrigin(main.getIpOrDomain());
         String normalizedBackupOrigin = firstOriginOrEmpty(backupOrigin);
         String originHost = normalizeOriginHostHeader(main.getHostName(), cdnDomain.getDomainName());
-        if (isSameOriginConfig(domain.getOriginDetail(), originType, origin, normalizedBackupOrigin, originHost)) {
+        String backupOriginHost = back == null
+                ? null
+                : normalizeOriginHostHeader(back.getHostName(), cdnDomain.getDomainName());
+        String originProtocol = Assert.isEmpty(config.getOriginProtocol())
+                ? toSystemOriginProtocol(domain.getOriginProtocol())
+                : config.getOriginProtocol();
+        Integer httpPort = main.getHttpPort() == null
+                ? toInteger(domain.getHttpOriginPort(), 80)
+                : main.getHttpPort();
+        Integer httpsPort = main.getHttpsPort() == null
+                ? toInteger(domain.getHttpsOriginPort(), 443)
+                : main.getHttpsPort();
+        validateOriginPort(httpPort, "HTTP");
+        validateOriginPort(httpsPort, "HTTPS");
+        if (Assert.isEmpty(normalizedBackupOrigin)
+                && isSameOriginConfig(domain.getOriginDetail(), originType, origin, normalizedBackupOrigin, originHost)
+                && isSameOriginTransport(domain, originProtocol, httpPort, httpsPort)) {
             log.info("Skip EdgeOne domain {} origin update because config is unchanged", cdnDomain.getDomainName());
             return;
         }
@@ -689,9 +708,11 @@ public class TencentEdgeOneDomainServiceImpl extends AbstractUnsupportedCdnPlatf
             throw new BusinessException("腾讯云 EdgeOne 域名当前正在部署或变更中，请稍后再修改源站配置");
         }
         if (Assert.notEmpty(normalizedBackupOrigin)) {
-            modifyOriginWithGroups(cdnDomain, main, back);
+            modifyOriginWithGroups(cdnDomain, main, back, originProtocol, httpPort, httpsPort,
+                    originHost, backupOriginHost);
         } else {
-            modifyOrigin(cdnDomain.getDomainName(), originType, origin, normalizedBackupOrigin, originHost);
+            modifyOrigin(cdnDomain, originType, origin, normalizedBackupOrigin, originHost,
+                    originProtocol, httpPort, httpsPort);
         }
     }
 
@@ -1060,29 +1081,46 @@ public class TencentEdgeOneDomainServiceImpl extends AbstractUnsupportedCdnPlatf
 
     @Override
     public DomainConfig getDomainConfig(String domainName) throws BusinessException {
-        AccelerationDomain domain = getAccelerationDomain(domainName);
+        String zoneId = resolveZoneIdForDomainQuery(domainName);
+        AccelerationDomain domain = getAccelerationDomainByZoneId(zoneId, domainName);
         if (domain == null) {
             throw new BusinessException("获取腾讯云 EdgeOne 域名信息失败，域名不存在");
         }
-        ZoneConfig edgeOneConfig = getL7AccSettingOrEmpty(domainName);
+        ZoneConfig edgeOneConfig = getL7AccSettingByZoneId(zoneId);
         OriginDetail origin = domain.getOriginDetail();
-        String originAddress = origin == null ? "" : origin.getOrigin();
-        String backupOriginAddress = origin == null ? "" : origin.getBackupOrigin();
-        String originType = inferSystemOriginType(origin == null ? null : origin.getOriginType(), originAddress);
-        String backupOriginType = inferSystemOriginType(origin == null ? null : origin.getOriginType(), backupOriginAddress);
+        OriginGroup mainOriginGroup = resolveOriginGroup(zoneId, origin == null ? null : origin.getOriginType(),
+                origin == null ? null : origin.getOrigin());
+        OriginGroup backupOriginGroup = resolveOriginGroup(zoneId, origin == null ? null : origin.getOriginType(),
+                origin == null ? null : origin.getBackupOrigin());
+        String originAddress = mainOriginGroup == null
+                ? origin == null ? "" : normalize(origin.getOrigin())
+                : joinOriginRecords(mainOriginGroup);
+        String backupOriginAddress = backupOriginGroup == null
+                ? origin == null ? "" : normalize(origin.getBackupOrigin())
+                : joinOriginRecords(backupOriginGroup);
+        String originRecordType = mainOriginGroup == null
+                ? origin == null ? null : origin.getOriginType()
+                : firstOriginRecordType(mainOriginGroup);
+        String backupOriginRecordType = backupOriginGroup == null
+                ? origin == null ? null : origin.getOriginType()
+                : firstOriginRecordType(backupOriginGroup);
+        String originType = inferSystemOriginType(originRecordType, originAddress);
+        String backupOriginType = inferSystemOriginType(backupOriginRecordType, backupOriginAddress);
+        String primaryHost = resolveOriginHostHeader(origin, mainOriginGroup, domainName);
+        String standbyHost = resolveOriginHostHeader(origin, backupOriginGroup, domainName);
         DomainBasicInfo.SourceStationPrimaryInfo primaryInfo = DomainBasicInfo.SourceStationPrimaryInfo.builder()
                 .sourceStationType(originType)
                 .ipOrDomain(originAddress)
                 .httpPort(domain.getHttpOriginPort() == null ? "80" : String.valueOf(domain.getHttpOriginPort()))
                 .httpsPort(domain.getHttpsOriginPort() == null ? "443" : String.valueOf(domain.getHttpsOriginPort()))
-                .sourceHost(origin != null && Assert.notEmpty(origin.getHostHeader()) ? origin.getHostHeader() : domainName)
+                .sourceHost(primaryHost)
                 .build();
         DomainBasicInfo.SourceStationStandbyInfo standbyInfo = DomainBasicInfo.SourceStationStandbyInfo.builder()
                 .sourceStationType(backupOriginType)
                 .ipOrDomain(backupOriginAddress)
                 .httpPort(domain.getHttpOriginPort() == null ? "80" : String.valueOf(domain.getHttpOriginPort()))
                 .httpsPort(domain.getHttpsOriginPort() == null ? "443" : String.valueOf(domain.getHttpsOriginPort()))
-                .sourceHost(origin != null && Assert.notEmpty(origin.getHostHeader()) ? origin.getHostHeader() : domainName)
+                .sourceHost(standbyHost)
                 .build();
         DomainBasicInfo basicInfo = DomainBasicInfo.builder()
                 .domainName(domain.getDomainName())
@@ -2145,9 +2183,13 @@ public class TencentEdgeOneDomainServiceImpl extends AbstractUnsupportedCdnPlatf
     }
 
     private ZoneConfig getL7AccSetting(String domainName) throws BusinessException {
+        return getL7AccSettingByZoneId(TencentEdgeOneClient.resolveZoneId(domainName));
+    }
+
+    private ZoneConfig getL7AccSettingByZoneId(String zoneId) throws BusinessException {
         try {
             DescribeL7AccSettingRequest request = new DescribeL7AccSettingRequest();
-            request.setZoneId(TencentEdgeOneClient.resolveZoneId(domainName));
+            request.setZoneId(zoneId);
             DescribeL7AccSettingResponse response = TencentEdgeOneClient.getClient().DescribeL7AccSetting(request);
             ZoneConfigParameters setting = response.getZoneSetting();
             return setting == null || setting.getZoneConfig() == null ? new ZoneConfig() : setting.getZoneConfig();
@@ -3547,47 +3589,167 @@ public class TencentEdgeOneDomainServiceImpl extends AbstractUnsupportedCdnPlatf
         return "set";
     }
 
-    private void modifyOrigin(String domainName, String originType, String origin, String backupOrigin,
-                              String originHost) throws BusinessException {
+    private void modifyOrigin(CdnDomain cdnDomain, String originType, String origin, String backupOrigin,
+                              String originHost, String originProtocol, Integer httpPort,
+                              Integer httpsPort) throws BusinessException {
         try {
-            ModifyAccelerationDomainRequest request = new ModifyAccelerationDomainRequest();
-            request.setZoneId(TencentEdgeOneClient.resolveZoneId(domainName));
-            request.setDomainName(domainName);
-            request.setOriginInfo(buildOriginInfo(originType, origin, backupOrigin, originHost));
+            String zoneId = getZoneId(cdnDomain);
+            ModifyAccelerationDomainRequest request = buildModifyOriginRequest(
+                    zoneId,
+                    cdnDomain.getDomainName(),
+                    buildOriginInfo(originType, origin, backupOrigin, originHost),
+                    originProtocol,
+                    httpPort,
+                    httpsPort
+            );
             ModifyAccelerationDomainResponse response = TencentEdgeOneClient.getClient().ModifyAccelerationDomain(request);
-            log.info("Modify EdgeOne domain {} origin success: {}", domainName, ModifyAccelerationDomainResponse.toJsonString(response));
+            log.info("Submitted EdgeOne domain {} origin update, requestedHost={}, requestId={}",
+                    cdnDomain.getDomainName(), originHost, response.getRequestId());
+            awaitDirectOriginConfigApplied(zoneId, cdnDomain.getDomainName(), originType, origin,
+                    backupOrigin, originHost, originProtocol, httpPort, httpsPort);
         } catch (BusinessException e) {
             throw e;
         } catch (TencentCloudSDKException e) {
+            if (isDomainStatusDenied(e)) {
+                throw new BusinessException("腾讯云 EdgeOne 域名当前正在部署或变更中，请稍后再修改源站配置");
+            }
             throw new BusinessException("修改腾讯云 EdgeOne 源站失败：" + TencentEdgeOneClient.formatTencentError(e));
         }
     }
 
-    private void modifyOriginWithGroups(CdnDomain cdnDomain, CdnDomainSources main, CdnDomainSources back) throws BusinessException {
+    private void modifyOriginWithGroups(CdnDomain cdnDomain, CdnDomainSources main, CdnDomainSources back,
+                                        String originProtocol, Integer httpPort, Integer httpsPort,
+                                        String mainHost, String backupHost) throws BusinessException {
         try {
             String zoneId = getZoneId(cdnDomain);
-            String mainGroupId = ensureOriginGroup(zoneId, originGroupName(cdnDomain.getDomainName(), "main"), main);
-            String backGroupId = ensureOriginGroup(zoneId, originGroupName(cdnDomain.getDomainName(), "backup"), back);
-            ModifyAccelerationDomainRequest request = new ModifyAccelerationDomainRequest();
-            request.setZoneId(zoneId);
-            request.setDomainName(cdnDomain.getDomainName());
+            String mainGroupId = ensureOriginGroup(zoneId,
+                    originGroupName(cdnDomain.getDomainName(), "main"), main, mainHost);
+            String backGroupId = ensureOriginGroup(zoneId,
+                    originGroupName(cdnDomain.getDomainName(), "backup"), back, backupHost);
             OriginInfo originInfo = new OriginInfo();
             originInfo.setOriginType("ORIGIN_GROUP");
             originInfo.setOrigin(mainGroupId);
             originInfo.setBackupOrigin(backGroupId);
-            request.setOriginInfo(originInfo);
+            ModifyAccelerationDomainRequest request = buildModifyOriginRequest(
+                    zoneId,
+                    cdnDomain.getDomainName(),
+                    originInfo,
+                    originProtocol,
+                    httpPort,
+                    httpsPort
+            );
             ModifyAccelerationDomainResponse response = TencentEdgeOneClient.getClient().ModifyAccelerationDomain(request);
-            log.info("Modify EdgeOne domain {} origin group success: {}", cdnDomain.getDomainName(), ModifyAccelerationDomainResponse.toJsonString(response));
+            log.info("Submitted EdgeOne domain {} origin group update, requestedMainHost={}, requestedBackupHost={}, requestId={}",
+                    cdnDomain.getDomainName(), mainHost, backupHost, response.getRequestId());
+            awaitOriginGroupConfigApplied(zoneId, cdnDomain.getDomainName(), mainGroupId, backGroupId,
+                    mainHost, backupHost, originProtocol, httpPort, httpsPort);
         } catch (BusinessException e) {
             throw e;
         } catch (TencentCloudSDKException e) {
+            if (isDomainStatusDenied(e)) {
+                throw new BusinessException("腾讯云 EdgeOne 域名当前正在部署或变更中，请稍后再修改源站配置");
+            }
             throw new BusinessException("修改腾讯云 EdgeOne 备源站失败：" + TencentEdgeOneClient.formatTencentError(e));
         }
     }
 
-    private String ensureOriginGroup(String zoneId, String groupName, CdnDomainSources source) throws BusinessException, TencentCloudSDKException {
+    private ModifyAccelerationDomainRequest buildModifyOriginRequest(String zoneId, String domainName,
+                                                                       OriginInfo originInfo,
+                                                                       String originProtocol,
+                                                                       Integer httpPort,
+                                                                       Integer httpsPort) {
+        ModifyAccelerationDomainRequest request = new ModifyAccelerationDomainRequest();
+        request.setZoneId(zoneId);
+        request.setDomainName(domainName);
+        request.setOriginInfo(originInfo);
+        applyOriginProtocolAndPorts(request, originProtocol, httpPort, httpsPort);
+        return request;
+    }
+
+    private void awaitDirectOriginConfigApplied(String zoneId, String domainName, String originType,
+                                                 String origin, String backupOrigin, String expectedHost,
+                                                 String originProtocol, Integer httpPort,
+                                                 Integer httpsPort) throws BusinessException {
+        String observedHost = "";
+        String lastQueryError = "";
+        for (int attempt = 1; attempt <= ORIGIN_CONFIG_READBACK_ATTEMPTS; attempt++) {
+            try {
+                AccelerationDomain latest = getAccelerationDomain(zoneId, domainName);
+                if (latest != null) {
+                    observedHost = resolveOriginHostHeader(latest.getOriginDetail(), null, domainName);
+                    if (isSameDirectOriginConfig(latest, domainName, originType, origin, backupOrigin,
+                            expectedHost, originProtocol, httpPort, httpsPort)) {
+                        log.info("Confirmed EdgeOne domain {} origin update, requestedHost={}, returnedHost={}",
+                                domainName, expectedHost, observedHost);
+                        return;
+                    }
+                }
+            } catch (Exception e) {
+                lastQueryError = normalize(e.getMessage());
+                log.warn("Read back EdgeOne domain {} origin update failed on attempt {}: {}",
+                        domainName, attempt, lastQueryError);
+            }
+            waitForOriginReadback(attempt);
+        }
+        String queryError = Assert.isEmpty(lastQueryError) ? "" : "，最后查询错误：" + lastQueryError;
+        throw new BusinessException("腾讯云 EdgeOne 已接收修改请求，但未能确认新的回源 Host 生效"
+                + "（目标：" + expectedHost + "，当前：" + observedHost + "）"
+                + queryError + "。请稍后刷新确认后重试");
+    }
+
+    private void awaitOriginGroupConfigApplied(String zoneId, String domainName,
+                                                String mainGroupId, String backupGroupId,
+                                                String expectedMainHost, String expectedBackupHost,
+                                                String originProtocol, Integer httpPort,
+                                                Integer httpsPort) throws BusinessException {
+        String observedMainHost = "";
+        String observedBackupHost = "";
+        String lastQueryError = "";
+        for (int attempt = 1; attempt <= ORIGIN_CONFIG_READBACK_ATTEMPTS; attempt++) {
+            try {
+                AccelerationDomain latest = getAccelerationDomain(zoneId, domainName);
+                OriginGroup latestMainGroup = findOriginGroupById(zoneId, mainGroupId);
+                OriginGroup latestBackupGroup = findOriginGroupById(zoneId, backupGroupId);
+                observedMainHost = resolveOriginHostHeader(
+                        latest == null ? null : latest.getOriginDetail(), latestMainGroup, domainName);
+                observedBackupHost = resolveOriginHostHeader(
+                        latest == null ? null : latest.getOriginDetail(), latestBackupGroup, domainName);
+                if (isSameOriginGroupConfig(latest, mainGroupId, backupGroupId,
+                        expectedMainHost, expectedBackupHost, latestMainGroup, latestBackupGroup,
+                        domainName, originProtocol, httpPort, httpsPort)) {
+                    log.info("Confirmed EdgeOne domain {} origin group update, requestedMainHost={}, returnedMainHost={}, requestedBackupHost={}, returnedBackupHost={}",
+                            domainName, expectedMainHost, observedMainHost, expectedBackupHost, observedBackupHost);
+                    return;
+                }
+            } catch (Exception e) {
+                lastQueryError = normalize(e.getMessage());
+                log.warn("Read back EdgeOne domain {} origin group update failed on attempt {}: {}",
+                        domainName, attempt, lastQueryError);
+            }
+            waitForOriginReadback(attempt);
+        }
+        String queryError = Assert.isEmpty(lastQueryError) ? "" : "，最后查询错误：" + lastQueryError;
+        throw new BusinessException("腾讯云 EdgeOne 已接收修改请求，但未能确认源站组回源 Host 生效"
+                + "（主源目标：" + expectedMainHost + "，当前：" + observedMainHost
+                + "；备源目标：" + expectedBackupHost + "，当前：" + observedBackupHost + "）"
+                + queryError + "。请稍后刷新确认后重试");
+    }
+
+    private void waitForOriginReadback(int attempt) throws BusinessException {
+        if (attempt >= ORIGIN_CONFIG_READBACK_ATTEMPTS) {
+            return;
+        }
+        try {
+            Thread.sleep(ORIGIN_CONFIG_READBACK_INTERVAL_MS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new BusinessException("等待腾讯云 EdgeOne 回源配置生效时请求被中断");
+        }
+    }
+
+    private String ensureOriginGroup(String zoneId, String groupName, CdnDomainSources source,
+                                     String hostHeader) throws BusinessException, TencentCloudSDKException {
         OriginRecord[] records = buildOriginRecords(source);
-        String hostHeader = normalizeOriginHostHeader(source.getHostName(), null);
         OriginGroup existing = findOriginGroup(zoneId, groupName);
         if (existing != null && Assert.notEmpty(existing.getGroupId())) {
             ModifyOriginGroupRequest request = new ModifyOriginGroupRequest();
@@ -3596,9 +3758,7 @@ public class TencentEdgeOneDomainServiceImpl extends AbstractUnsupportedCdnPlatf
             request.setName(groupName);
             request.setType("GENERAL");
             request.setRecords(records);
-            if (Assert.notEmpty(hostHeader)) {
-                request.setHostHeader(hostHeader);
-            }
+            request.setHostHeader(hostHeader);
             TencentEdgeOneClient.getClient().ModifyOriginGroup(request);
             return existing.getGroupId();
         }
@@ -3607,9 +3767,7 @@ public class TencentEdgeOneDomainServiceImpl extends AbstractUnsupportedCdnPlatf
         request.setName(groupName);
         request.setType("GENERAL");
         request.setRecords(records);
-        if (Assert.notEmpty(hostHeader)) {
-            request.setHostHeader(hostHeader);
-        }
+        request.setHostHeader(hostHeader);
         CreateOriginGroupResponse response = TencentEdgeOneClient.getClient().CreateOriginGroup(request);
         if (Assert.isEmpty(response.getOriginGroupId())) {
             throw new BusinessException("腾讯云 EdgeOne 创建源站组未返回 OriginGroupId");
@@ -3639,6 +3797,76 @@ public class TencentEdgeOneDomainServiceImpl extends AbstractUnsupportedCdnPlatf
             }
             offset += 100L;
         }
+    }
+
+    private OriginGroup findOriginGroupById(String zoneId, String groupId)
+            throws BusinessException, TencentCloudSDKException {
+        if (Assert.isEmpty(zoneId) || Assert.isEmpty(groupId)) {
+            return null;
+        }
+        DescribeOriginGroupRequest request = new DescribeOriginGroupRequest();
+        request.setZoneId(zoneId);
+        request.setOffset(0L);
+        request.setLimit(1L);
+        request.setFilters(new AdvancedFilter[]{filter("origin-group-id", groupId)});
+        DescribeOriginGroupResponse response = TencentEdgeOneClient.getClient().DescribeOriginGroup(request);
+        OriginGroup[] groups = response.getOriginGroups();
+        if (groups == null || groups.length == 0) {
+            return null;
+        }
+        for (OriginGroup group : groups) {
+            if (group != null && groupId.equals(group.getGroupId())) {
+                return group;
+            }
+        }
+        return null;
+    }
+
+    private OriginGroup resolveOriginGroup(String zoneId, String originType, String groupId) throws BusinessException {
+        if (!"ORIGIN_GROUP".equalsIgnoreCase(normalize(originType)) || Assert.isEmpty(groupId)) {
+            return null;
+        }
+        try {
+            OriginGroup group = findOriginGroupById(zoneId, groupId);
+            if (group == null) {
+                log.warn("EdgeOne origin group {} referenced by zone {} was not found", groupId, zoneId);
+            }
+            return group;
+        } catch (TencentCloudSDKException e) {
+            throw new BusinessException("获取腾讯云 EdgeOne 源站组失败："
+                    + TencentEdgeOneClient.formatTencentError(e));
+        }
+    }
+
+    private String joinOriginRecords(OriginGroup group) {
+        if (group == null || group.getRecords() == null) {
+            return "";
+        }
+        List<String> records = new ArrayList<>();
+        for (OriginRecord record : group.getRecords()) {
+            if (record != null && Assert.notEmpty(record.getRecord())) {
+                records.add(record.getRecord().trim());
+            }
+        }
+        return String.join(";", records);
+    }
+
+    private String firstOriginRecordType(OriginGroup group) {
+        if (group == null || group.getRecords() == null) {
+            return null;
+        }
+        for (OriginRecord record : group.getRecords()) {
+            if (record != null && Assert.notEmpty(record.getType())) {
+                return record.getType();
+            }
+        }
+        return null;
+    }
+
+    private String resolveOriginHostHeader(OriginDetail origin, OriginGroup group, String domainName) {
+        String hostHeader = group != null ? group.getHostHeader() : origin == null ? null : origin.getHostHeader();
+        String normalized = normalize(hostHeader);
+        return Assert.isEmpty(normalized) ? normalize(domainName).toLowerCase() : normalized.toLowerCase();
     }
 
     private OriginRecord[] buildOriginRecords(CdnDomainSources source) throws BusinessException {
@@ -3701,6 +3929,17 @@ public class TencentEdgeOneDomainServiceImpl extends AbstractUnsupportedCdnPlatf
         }
     }
 
+    private void applyOriginProtocolAndPorts(ModifyAccelerationDomainRequest request, String originProtocol,
+                                             Integer httpPort, Integer httpsPort) {
+        request.setOriginProtocol(toEdgeOneOriginProtocol(originProtocol));
+        if (httpPort != null) {
+            request.setHttpOriginPort(httpPort.longValue());
+        }
+        if (httpsPort != null) {
+            request.setHttpsOriginPort(httpsPort.longValue());
+        }
+    }
+
     private AccelerationDomain getAccelerationDomain(String domainName) throws BusinessException {
         try {
             return getAccelerationDomain(TencentEdgeOneClient.resolveZoneId(domainName), domainName);
@@ -3708,6 +3947,23 @@ public class TencentEdgeOneDomainServiceImpl extends AbstractUnsupportedCdnPlatf
             throw e;
         } catch (TencentCloudSDKException e) {
             throw new BusinessException("获取腾讯云 EdgeOne 域名信息失败：" + TencentEdgeOneClient.formatTencentError(e));
+        }
+    }
+
+    private String resolveZoneIdForDomainQuery(String domainName) throws BusinessException {
+        CdnDomain localDomain = findLocalEdgeOneDomain(domainName);
+        if (localDomain != null) {
+            return getZoneId(localDomain);
+        }
+        return TencentEdgeOneClient.resolveZoneId(domainName);
+    }
+
+    private AccelerationDomain getAccelerationDomainByZoneId(String zoneId, String domainName) throws BusinessException {
+        try {
+            return getAccelerationDomain(zoneId, domainName);
+        } catch (TencentCloudSDKException e) {
+            throw new BusinessException("获取腾讯云 EdgeOne 域名信息失败："
+                    + TencentEdgeOneClient.formatTencentError(e));
         }
     }
 
@@ -3821,6 +4077,65 @@ public class TencentEdgeOneDomainServiceImpl extends AbstractUnsupportedCdnPlatf
                 && normalize(current.getOrigin()).equals(normalize(origin))
                 && normalize(current.getBackupOrigin()).equals(normalize(backupOrigin))
                 && normalize(current.getHostHeader()).equalsIgnoreCase(normalize(hostHeader));
+    }
+
+    private boolean isSameDirectOriginConfig(AccelerationDomain current, String domainName,
+                                             String originType, String origin, String backupOrigin,
+                                             String hostHeader, String originProtocol,
+                                             Integer httpPort, Integer httpsPort) {
+        if (current == null || current.getOriginDetail() == null) {
+            return false;
+        }
+        OriginDetail currentOrigin = current.getOriginDetail();
+        return normalize(currentOrigin.getOriginType()).equalsIgnoreCase(normalize(originType))
+                && normalize(currentOrigin.getOrigin()).equalsIgnoreCase(normalize(origin))
+                && normalize(currentOrigin.getBackupOrigin()).equalsIgnoreCase(normalize(backupOrigin))
+                && sameOriginHost(resolveOriginHostHeader(currentOrigin, null, domainName), hostHeader, domainName)
+                && isSameOriginTransport(current, originProtocol, httpPort, httpsPort);
+    }
+
+    private boolean isSameOriginGroupConfig(AccelerationDomain current, String mainGroupId,
+                                            String backupGroupId, String expectedMainHost,
+                                            String expectedBackupHost, OriginGroup mainGroup,
+                                            OriginGroup backupGroup, String domainName,
+                                            String originProtocol, Integer httpPort,
+                                            Integer httpsPort) {
+        if (current == null || current.getOriginDetail() == null || mainGroup == null || backupGroup == null) {
+            return false;
+        }
+        OriginDetail currentOrigin = current.getOriginDetail();
+        return "ORIGIN_GROUP".equalsIgnoreCase(normalize(currentOrigin.getOriginType()))
+                && normalize(mainGroupId).equals(normalize(currentOrigin.getOrigin()))
+                && normalize(backupGroupId).equals(normalize(currentOrigin.getBackupOrigin()))
+                && sameOriginHost(mainGroup.getHostHeader(), expectedMainHost, domainName)
+                && sameOriginHost(backupGroup.getHostHeader(), expectedBackupHost, domainName)
+                && isSameOriginTransport(current, originProtocol, httpPort, httpsPort);
+    }
+
+    private boolean isSameOriginTransport(AccelerationDomain current, String originProtocol,
+                                          Integer httpPort, Integer httpsPort) {
+        if (current == null) {
+            return false;
+        }
+        return toEdgeOneOriginProtocol(originProtocol).equalsIgnoreCase(normalize(current.getOriginProtocol()))
+                && toInteger(current.getHttpOriginPort(), 80).equals(httpPort)
+                && toInteger(current.getHttpsOriginPort(), 443).equals(httpsPort);
+    }
+
+    private boolean sameOriginHost(String actualHost, String expectedHost, String domainName) {
+        String actual = normalize(Assert.notEmpty(actualHost) ? actualHost : domainName);
+        String expected = normalize(Assert.notEmpty(expectedHost) ? expectedHost : domainName);
+        return actual.equalsIgnoreCase(expected);
+    }
+
+    private Integer toInteger(Long value, int defaultValue) {
+        return value == null ? defaultValue : value.intValue();
+    }
+
+    private void validateOriginPort(Integer port, String protocol) throws BusinessException {
+        if (port == null || port < 1 || port > 65535) {
+            throw new BusinessException(protocol + " 回源端口必须在 1-65535 范围内");
+        }
     }
 
     private String normalizeOriginHostHeader(String hostHeader, String defaultHost) throws BusinessException {

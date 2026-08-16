@@ -717,6 +717,115 @@
                 }
             </script>
 
+            <div class="card mb-3 mb-lg-5"
+                 th:if="${isAdmin and #strings.startsWith(domain.route, 'self_hosted')}">
+                <div class="card-header card-header-content-md-between">
+                    <div>
+                        <h3 class="card-header-title">单域名攻击熔断</h3>
+                        <p class="card-text mt-1 mb-0">
+                            每台节点分别统计当前域名。超过阈值的请求直接返回 429，不再进入缓存或回源，
+                            不影响同一节点上的其他域名；流量恢复后自动解除。
+                        </p>
+                    </div>
+                    <div class="form-check form-switch">
+                        <input class="form-check-input" type="checkbox" id="selfHostedAttackProtectionStatus"
+                               th:checked="${domainConfig.get('attack_protection') != null
+                               and domainConfig.get('attack_protection').get('status') == 'on'}">
+                        <label class="form-check-label" for="selfHostedAttackProtectionStatus">启用</label>
+                    </div>
+                </div>
+                <div class="card-body">
+                    <div class="alert alert-soft-warning" role="alert">
+                        当前没有高防清洗线路。该功能用于隔离七层请求攻击，无法阻止攻击流量到达服务器网卡。
+                    </div>
+                    <div class="row">
+                        <div class="col-sm-4">
+                            <label for="selfHostedAttackRequestRate" class="form-label">持续请求速率</label>
+                            <div class="input-group">
+                                <input type="number" class="form-control" id="selfHostedAttackRequestRate"
+                                       min="10" max="100000"
+                                       th:value="${domainConfig.get('attack_protection') == null ? 1000
+                                       : domainConfig.get('attack_protection').get('requestRate')}">
+                                <span class="input-group-text">次/秒/节点</span>
+                            </div>
+                        </div>
+                        <div class="col-sm-4">
+                            <label for="selfHostedAttackBurst" class="form-label">允许突发请求</label>
+                            <div class="input-group">
+                                <input type="number" class="form-control" id="selfHostedAttackBurst"
+                                       min="1" max="1000000"
+                                       th:value="${domainConfig.get('attack_protection') == null ? 2000
+                                       : domainConfig.get('attack_protection').get('burst')}">
+                                <span class="input-group-text">次</span>
+                            </div>
+                        </div>
+                        <div class="col-sm-4">
+                            <label for="selfHostedAttackMaxConnections" class="form-label">最大并发连接</label>
+                            <div class="input-group">
+                                <input type="number" class="form-control" id="selfHostedAttackMaxConnections"
+                                       min="10" max="100000"
+                                       th:value="${domainConfig.get('attack_protection') == null ? 300
+                                       : domainConfig.get('attack_protection').get('maxConnections')}">
+                                <span class="input-group-text">连接/节点</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="card-footer">
+                    <div class="d-flex justify-content-end">
+                        <button type="button" class="btn btn-primary"
+                                th:onclick="saveSelfHostedAttackProtection('[[${domain.id}]]')">
+                            <i class="bi bi-check-circle-fill"></i> 保存
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <script th:if="${isAdmin and #strings.startsWith(domain.route, 'self_hosted')}">
+                async function saveSelfHostedAttackProtection(domainId) {
+                    const requestRate = Number(document.getElementById('selfHostedAttackRequestRate').value);
+                    const burst = Number(document.getElementById('selfHostedAttackBurst').value);
+                    const maxConnections = Number(document.getElementById('selfHostedAttackMaxConnections').value);
+                    if (!Number.isInteger(requestRate) || requestRate < 10 || requestRate > 100000) {
+                        layerWarn('持续请求速率必须在 10-100000 次/秒之间');
+                        return;
+                    }
+                    if (!Number.isInteger(burst) || burst < 1 || burst > 1000000) {
+                        layerWarn('突发请求数必须在 1-1000000 之间');
+                        return;
+                    }
+                    if (!Number.isInteger(maxConnections) || maxConnections < 10 || maxConnections > 100000) {
+                        layerWarn('最大并发连接数必须在 10-100000 之间');
+                        return;
+                    }
+                    try {
+                        const response = await fetch('/CdnDomainHigher/saveAttackProtection', {
+                            method: 'POST',
+                            headers: {'Content-Type': 'application/json'},
+                            body: JSON.stringify({
+                                doMainId: domainId,
+                                attackProtection: {
+                                    status: document.getElementById('selfHostedAttackProtectionStatus').checked
+                                        ? 'on' : 'off',
+                                    requestRate: requestRate,
+                                    burst: burst,
+                                    maxConnections: maxConnections
+                                }
+                            })
+                        });
+                        const result = await response.json();
+                        if (result && (result.code === 'SUCCESS' || result.code === 200)) {
+                            layer.msg(result.message || '攻击熔断配置正在下发');
+                            setTimeout(() => window.location.reload(), 1000);
+                        } else {
+                            layerWarn((result && result.message) || '保存失败');
+                        }
+                    } catch (error) {
+                        layerWarn('保存失败，请稍后重试');
+                    }
+                }
+            </script>
+
             <!-- Card 智能压缩 -->
             <div class="card mb-3 mb-lg-5" th:classappend="${domain.route == 'cdnetworks' ? 'd-none' : ''}">
                 <div class="card-header card-header-content-md-between">
@@ -796,7 +905,7 @@
     <script th:src="@{common/layer/layer.js}"></script>
     <script th:src="@{common/util/reg.js}"></script>
     <script th:src="@{common/custom.js}"></script>
-    <script th:src="@{common/custom_ceo.js(v='20260719-logout-fix')}"></script>
+    <script th:src="@{common/custom_ceo.js(v='20260725-provider-redaction')}"></script>
     <script th:src="@{common/custom_cmo.js}"></script>
     <script th:src="@{common/custom_cto.js(v='20260624-free-package2')}"></script>
 

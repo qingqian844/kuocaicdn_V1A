@@ -289,7 +289,7 @@ function showDomainCreateProgress(message) {
     }
     const messageElement = document.getElementById('domainCreateProgressMessage');
     if (messageElement) {
-        messageElement.textContent = message || '正在向云厂商提交配置，通常需要几十秒，请耐心等待。';
+        messageElement.textContent = message || '正在向加速平台提交配置，通常需要几十秒，请耐心等待。';
     }
     $('#createDomainBtn, #dnsVerifyDomainBtn, #fileVerifyDomainBtn').each(function() {
         if (this.dataset.domainCreateOriginalDisabled === undefined) {
@@ -411,7 +411,9 @@ function showDomainVerifyModal(domainName, serviceArea, info, pendingCreatePaylo
     const recordsBody = verifyDomainModal.find('.txt-verify-records').empty()
     verifyRecords.forEach(function(record) {
         const row = $('<tr></tr>')
-        $('<td></td>').text(record['targetName'] || '默认线路').appendTo(row)
+        if (window.kuocaiLoginRole === 'admin') {
+            $('<td></td>').text(record['targetName'] || '默认加速平台').appendTo(row)
+        }
         $('<td></td>').text(record['subDomain'] || '').appendTo(row)
         $('<td></td>').text(record['recordType'] || '').appendTo(row)
         $('<td></td>').text(record['record'] || '').appendTo(row)
@@ -509,8 +511,8 @@ async function submitDomainCreate(payload, verified = false) {
     }
     savePendingDomainCreate(payload);
     showDomainCreateProgress(verified
-        ? '验证已通过，正在向云厂商创建域名并保存到本站，请耐心等待…'
-        : '正在向云厂商创建域名并保存到本站，通常需要几十秒，请耐心等待…');
+        ? '验证已通过，正在向加速平台创建域名并保存到本站，请耐心等待…'
+        : '正在向加速平台创建域名并保存到本站，通常需要几十秒，请耐心等待…');
     let data;
     try {
         data = await sendRequest("POST", "CdnDomain/create", payload,
@@ -737,7 +739,7 @@ async function openDomainSettingWhenReady(id, button) {
     }
 }
 
-async function retrySelfHostedDomain(id, button) {
+async function retryDomainConfiguration(id, button) {
     if (!id) {
         layerWarn("加速域名ID不能为空");
         return;
@@ -748,7 +750,7 @@ async function retrySelfHostedDomain(id, button) {
         $button.prop('disabled', true).html('<i class="bi-arrow-repeat"></i> 重试中');
     }
     try {
-        const data = await sendRequest("POST", "CdnDomain/retrySelfHostedConfig", {id: id});
+        const data = await sendRequest("POST", "CdnDomain/retryDomainConfig", {id: id});
         autoLayer(data);
         if (data['code'] === 'SUCCESS') {
             setTimeout(function() {
@@ -1123,7 +1125,7 @@ async function saveSources(id) {
         if (window.currentDomainRoute === 'kingsoft') {
             // 检查是否有不同的端口或Host配置
             if (backHttpPort !== finalHttpPort || backHttpsPort !== finalHttpsPort || hostNameBack !== hostNameMain) {
-                layerWarn("提醒：金山云CDN限制，主备源站将使用统一的端口和回源Host配置（以主源站为准）", 5000);
+                layerWarn("提醒：当前加速平台限制主备源站使用统一的端口和回源Host配置（以主源站为准）", 5000);
             }
         }
     }

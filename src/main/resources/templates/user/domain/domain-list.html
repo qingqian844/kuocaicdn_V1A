@@ -257,7 +257,7 @@
                                         <!-- Select -->
                                         <div class="tom-select-custom tom-select-custom-end">
                                             <select class="js-select js-datatable-filter form-select form-select-sm form-select-borderless"
-                                                    data-target-column-index="4" data-target-table="datatable"
+                                                    data-target-column-index="3" data-target-table="datatable"
                                                     autocomplete="off"
                                                     data-hs-tom-select-options='{"searchInDropdown": false,"hideSearch": true,"dropdownWidth": "10rem"}'>
                                                 <option value="all" selected>全部</option>
@@ -286,7 +286,7 @@
                                         <!-- Select -->
                                         <div class="tom-select-custom tom-select-custom-end">
                                             <select class="js-select js-datatable-filter form-select form-select-sm form-select-borderless"
-                                                    data-target-column-index="5" data-target-table="datatable"
+                                                    data-target-column-index="4" data-target-table="datatable"
                                                     autocomplete="off"
                                                     data-hs-tom-select-options='{"searchInDropdown": false,"hideSearch": true,"dropdownWidth": "10rem"}'>
                                                 <option value="all" selected>全部</option>
@@ -314,7 +314,7 @@
                                         <!-- Select -->
                                         <div class="tom-select-custom tom-select-custom-end">
                                             <select class="js-select js-datatable-filter form-select form-select-sm form-select-borderless"
-                                                    data-target-column-index="6" data-target-table="datatable"
+                                                    data-target-column-index="5" data-target-table="datatable"
                                                     autocomplete="off"
                                                     data-hs-tom-select-options='{"searchInDropdown": false,"hideSearch": true,"dropdownWidth": "10rem"}'>
                                                 <option value="all" selected>全部</option>
@@ -369,7 +369,6 @@
                     <tr>
                         <th class="table-column-pe-0">用户</th>
                         <th>域名</th>
-                        <th>厂商</th>
                         <th>CNAME</th>
                         <th>业务类型</th>
                         <th>服务范围</th>
@@ -472,37 +471,13 @@
 <script th:src="@{common/layer/layer.js}"></script>
 <script th:src="@{common/util/reg.js}"></script>
 <script th:src="@{common/custom.js}"></script>
-<script th:src="@{common/custom_ceo.js(v='20260719-logout-fix')}"></script>
+<script th:src="@{common/custom_ceo.js(v='20260725-provider-redaction')}"></script>
 <script th:src="@{common/custom_cmo.js}"></script>
 <script th:src="@{common/custom_cto.js(v='20260624-free-package2')}"></script>
 
 
 <!-- JS Plugins Init. -->
 <script>
-    function routeDisplayName(route) {
-        const routeNames = {
-            huawei: '华为云 CDN',
-            volcengine: '火山引擎 CDN',
-            huawei_volcengine: '华为/火山融合',
-            qiniu: '七牛云 CDN',
-            baishan: '白山云 CDN',
-            yifan: '易帆 CDN',
-            tencent: '腾讯云 CDN',
-            tencent_edgeone: '腾讯云 EdgeOne',
-            cdnetworks: '网宿 CDN',
-            aliyun: '阿里云 CDN',
-            baidu: '百度云 CDN',
-            wangsu: '网宿 CDN',
-            kingsoft: '金山云 CDN',
-            self_hosted: '自建 CDN',
-            self_hosted_mainland: '国内自建 CDN',
-            self_hosted_overseas: '海外自建 CDN',
-            self_hosted_global: '全球自建 CDN',
-            multi_cdn: '多 CDN 线路组'
-        };
-        return routeNames[route] || route || '-';
-    }
-
     function escapeDomainFailureText(value) {
         return String(value == null ? '' : value).replace(/[&<>"']/g, function (char) {
             return {
@@ -516,15 +491,10 @@
     }
 
     function renderDomainFailureReason(row) {
-        if (!row || row.domainStatus !== 'configure_failed') {
+        if (!row || (row.domainStatus !== 'configure_failed' && row.filingBlocked !== true)) {
             return '';
         }
         let reason = row.failureReason;
-        if (!reason && (row.route === 'tencent_edgeone' || row.edgeOneIncluded === true)) {
-            reason = row.serviceArea === 'outside_mainland_china'
-                ? '腾讯云 EdgeOne 配置失败。请确认域名未绑定在其他 EdgeOne 账号。'
-                : '腾讯云 EdgeOne 配置失败。未备案域名请使用海外加速；若已备案，请确认域名未绑定在其他 EdgeOne 账号。';
-        }
         if (!reason) {
             return '';
         }
@@ -576,7 +546,6 @@
             columns: [
                 {data: 'userId', width: '8%'},
                 {data: 'domainName', width: '22%'},
-                {data: 'route', width: '10%'},
                 {data: 'cname', width: '22%'},
                 {data: 'businessType', width: '10%'},
                 {data: 'serviceArea', width: '10%'},
@@ -616,12 +585,6 @@
                 {
                     targets: 2,
                     render: function (data, type, row, meta) {
-                        return '<span class="badge bg-soft-info text-info">' + routeDisplayName(row.route) + '</span>';
-                    }
-                },
-                {
-                    targets: 3,
-                    render: function (data, type, row, meta) {
                         return '<div class="input-group input-group-merge" style="min-width: 250px">\n' +
                             '                                <input style="color: #697786; font-size: 12px" type="text" id="tooltipExample1' + row.id + '"' +
                             '                                       class="form-control"\n' +
@@ -635,13 +598,13 @@
                     }
                 },
                 {
-                    targets: 4,
+                    targets: 3,
                     render: function (data, type, row, meta) {
                         return '<span class="badge bg-soft-primary text-primary">' + row.businessTypeName + '</span>';
                     }
                 },
                 {
-                    targets: 5,
+                    targets: 4,
                     render: function (data, type, row, meta) {
                         if (row.serviceAreaName === '中国大陆') {
                             return '<span class="badge bg-soft-danger text-danger">' + row.serviceAreaName + '</span>';
@@ -651,11 +614,17 @@
                     }
                 },
                 {
-                    targets: 6,
+                    targets: 5,
                     render: function (data, type, row, meta) {
                         var curStatus = row.domainStatusName;
                         const failureReason = renderDomainFailureReason(row);
                         if (curStatus === '已停用') {
+                            if (row.filingBlocked === true) {
+                                return `
+                                    <span class="badge bg-soft-warning text-warning">备案拦截暂停</span>
+                                    ${failureReason}
+                                `;
+                            }
                             // 将时间字符串转换为时间戳
                             const targetDate = new Date(row.updateTime);
                             // 获取当前时间
@@ -688,7 +657,7 @@
                     }
                 },
                 {
-                    targets: 8,
+                    targets: 7,
                     render: function (data, type, row, meta) {
                         let s = row.domainStatus;
                         let btn = ``;
@@ -711,9 +680,9 @@
                                     </button>`;
                         }
                         let canConfigure = row.domainStatus === 'online' || row.domainStatus === 'offline';
-                        let canRetrySelfHosted = String(row.route || '').indexOf('self_hosted') === 0 && row.domainStatus === 'configure_failed';
-                        let configButton = canRetrySelfHosted
-                            ? `<button type="button" class="btn btn-white btn-sm" onclick="retrySelfHostedDomain('${row.id}', this)">
+                        let canRetryConfiguration = row.configurationRetryAllowed === true;
+                        let configButton = canRetryConfiguration
+                            ? `<button type="button" class="btn btn-white btn-sm" onclick="retryDomainConfiguration('${row.id}', this)">
                                     <i class="bi-arrow-repeat"></i> 重试配置
                                </button>`
                             : canConfigure
@@ -723,8 +692,8 @@
                             : `<button type="button" class="btn btn-white btn-sm" disabled title="域名正在配置中，请稍后刷新后再配置">
                                     <i class="bi-hourglass-split"></i> 配置中
                                </button>`;
-                        let configMenu = canRetrySelfHosted
-                            ? `<button type="button" class="dropdown-item" onclick="retrySelfHostedDomain('${row.id}', this)">
+                        let configMenu = canRetryConfiguration
+                            ? `<button type="button" class="dropdown-item" onclick="retryDomainConfiguration('${row.id}', this)">
                                     <i class="bi-arrow-repeat dropdown-item-icon"></i> 重试配置
                                </button>`
                             : canConfigure
@@ -758,7 +727,7 @@
                         `
                     }
                 },
-                {"orderable": false, "targets": [0, 1, 2, 3, 4, 5, 6, 8]},
+                {"orderable": false, "targets": [0, 1, 2, 3, 4, 5, 7]},
             ],
         });
 

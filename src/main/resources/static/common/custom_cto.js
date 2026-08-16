@@ -771,6 +771,9 @@ async function saveCacheRulesModal(id, sources, type, index) {
         // 类型
         let matchType = $("#inputRuleTypes option:selected:checked").val()
         let matchValue = $.trim($("#ruleContext").val())
+        if (matchType === "all" || matchType === "home_page") {
+            matchValue = ""
+        }
         let priority = $("#priority").val()
         let cacheEnabled = $("#cacheEnableSwitch").is(":checked")
         let ttl = cacheEnabled ? $("#expiseTimeNumber").val() : null
@@ -835,6 +838,9 @@ async function saveCacheRulesModal(id, sources, type, index) {
         let hiddenIndex = $('#hiddenIndex').val();
         let matchType = $("#inputRuleTypes1 option:selected:checked").val()
         let matchValue = $.trim($("#ruleContext1").val())
+        if (matchType === "all" || matchType === "home_page") {
+            matchValue = ""
+        }
         let priority = $("#priority1").val()
         let cacheEnabled = $("#cacheEnableSwitch1").is(":checked")
         let ttl = cacheEnabled ? $("#expiseTimeNumber1").val() : null

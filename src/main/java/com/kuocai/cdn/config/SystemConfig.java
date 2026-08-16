@@ -45,21 +45,6 @@ public class SystemConfig {
     public static WebsiteSeoConfigVo websiteSeoConfig;
 
     /**
-     * 支付宝配置
-     */
-    public static AliPayConfigVo aliPayConfig;
-
-    /**
-     * 支付宝提现配置
-     */
-    public static AliWithdrawConfigVo aliWithdrawConfig;
-
-    /**
-     * 微信支付配置
-     */
-    public static WeChatConfigVo weChatConfig;
-
-    /**
      * 微信扫码登录配置
      */
     public static WeChatCodeConfigVo weChatCodeConfig;

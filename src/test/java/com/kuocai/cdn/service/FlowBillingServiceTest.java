@@ -1,7 +1,11 @@
 package com.kuocai.cdn.service;
 
 import com.alibaba.fastjson.JSONObject;
+import com.kuocai.cdn.common.mongo.entity.FlowBillingLogic;
 import org.junit.jupiter.api.Test;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -37,5 +41,20 @@ class FlowBillingServiceTest {
     @Test
     void returnsZeroWhenFlowSummaryIsMissing() {
         assertEquals(0L, FlowBillingService.extractUsedFlow(new JSONObject()));
+    }
+
+    @Test
+    void migratesLegacyAggregateSummaryWithoutRebillingIt() {
+        FlowBillingLogic logic = new FlowBillingLogic();
+        logic.setSummary(150L);
+        logic.setRouteSummaries(null);
+        Map<String, Long> observed = new LinkedHashMap<>();
+        observed.put("aliyun", 100L);
+        observed.put("self_hosted_mainland", 100L);
+
+        Map<String, Long> migrated = FlowBillingService.initializeRouteSummaries(logic, observed);
+
+        assertEquals(100L, migrated.get("aliyun"));
+        assertEquals(50L, migrated.get("self_hosted_mainland"));
     }
 }

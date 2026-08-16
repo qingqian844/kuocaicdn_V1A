@@ -3,6 +3,7 @@ package com.kuocai.cdn.service;
 import com.alibaba.fastjson.JSON;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.kuocai.cdn.dto.SelfHostedNodeSaveRequest;
+import com.kuocai.cdn.dto.SelfHostedApplyResultRequest;
 import com.kuocai.cdn.dto.SelfHostedHeartbeatRequest;
 import com.kuocai.cdn.dto.SelfHostedDiskInfo;
 import com.kuocai.cdn.dao.CdnDomainDao;
@@ -17,15 +18,18 @@ import com.kuocai.cdn.entity.SelfHostedNode;
 import com.kuocai.cdn.entity.SelfHostedGroupNode;
 import com.kuocai.cdn.entity.SelfHostedDomainConfig;
 import com.kuocai.cdn.entity.SelfHostedNodeGroup;
+import com.kuocai.cdn.entity.SelfHostedPortForward;
 import com.kuocai.cdn.entity.CdnDomain;
 import com.kuocai.cdn.enumeration.domainmerage.CdnRoute;
 import com.kuocai.cdn.enumeration.domainmerage.route.CdnCacheSettingRoute;
 import com.kuocai.cdn.enumeration.domainmerage.route.CdnOperationRoute;
 import com.kuocai.cdn.enumeration.domainmerage.route.CdnStatisticsRoute;
+import com.kuocai.cdn.util.AliyunIcpComplianceProbe;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -34,12 +38,63 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.Collections;
+import java.util.Arrays;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 
 class SelfHostedCdnRouteTest {
+
+    @Test
+    void currentSharedCacheWriterWakesFollowersAfterApplyingConfiguration() {
+        SelfHostedNodeDao nodeDao = mock(SelfHostedNodeDao.class);
+        SelfHostedGroupNodeDao groupNodeDao = mock(SelfHostedGroupNodeDao.class);
+        when(groupNodeDao.selectList(any())).thenReturn(Collections.emptyList());
+        SelfHostedNode writer = SelfHostedNode.builder().id(6L).status("online").enabled(1)
+                .cacheStorageKey("chengdu-kuocai").cacheStorageWriter(1)
+                .desiredConfigVersion(9L).appliedConfigVersion(8L).build();
+        SelfHostedNode follower = SelfHostedNode.builder().id(9L).status("online").enabled(1)
+                .cacheStorageKey("chengdu-kuocai")
+                .desiredConfigVersion(9L).appliedConfigVersion(9L).build();
+        when(nodeDao.selectList(any())).thenReturn(Arrays.asList(writer, follower));
+        SelfHostedCdnService service = new SelfHostedCdnService(nodeDao,
+                mock(SelfHostedNodeGroupDao.class), groupNodeDao,
+                mock(SelfHostedDomainConfigDao.class), mock(SelfHostedCacheJobDao.class),
+                mock(SelfHostedCacheJobNodeDao.class), mock(CdnDomainDao.class),
+                mock(SelfHostedPortForwardDao.class));
+        SelfHostedApplyResultRequest request = new SelfHostedApplyResultRequest();
+        request.setVersion(9L);
+        request.setSuccess(true);
+
+        service.applyResult(writer, request);
+
+        assertTrue(follower.getDesiredConfigVersion() > 9L);
+        verify(nodeDao).updateById(follower);
+    }
+
+    @Test
+    void successfulApplyWithQuarantinedDomainAdvancesVersionAndKeepsWarning() {
+        SelfHostedNodeDao nodeDao = mock(SelfHostedNodeDao.class);
+        SelfHostedCdnService service = new SelfHostedCdnService(nodeDao,
+                mock(SelfHostedNodeGroupDao.class), mock(SelfHostedGroupNodeDao.class),
+                mock(SelfHostedDomainConfigDao.class), mock(SelfHostedCacheJobDao.class),
+                mock(SelfHostedCacheJobNodeDao.class), mock(CdnDomainDao.class),
+                mock(SelfHostedPortForwardDao.class));
+        SelfHostedNode node = SelfHostedNode.builder().id(7L).status("online")
+                .desiredConfigVersion(9L).appliedConfigVersion(8L).enabled(1).build();
+        SelfHostedApplyResultRequest request = new SelfHostedApplyResultRequest();
+        request.setVersion(9L);
+        request.setSuccess(true);
+        request.setError("domain broken.example was quarantined");
+
+        service.applyResult(node, request);
+
+        assertEquals(9L, node.getAppliedConfigVersion());
+        assertEquals("degraded", node.getStatus());
+        assertEquals("domain broken.example was quarantined", node.getLastError());
+        verify(nodeDao).update(any(), any());
+    }
 
     @Test
     void selfHostedRouteIsRegisteredAcrossAllCapabilities() {
@@ -90,6 +145,24 @@ class SelfHostedCdnRouteTest {
         assertEquals("secret-value", request.getSshPassword());
         assertFalse(JSON.toJSONString(request).contains("secret-value"));
         assertFalse(new ObjectMapper().writeValueAsString(request).contains("secret-value"));
+    }
+
+    @Test
+    void reinstallAcceptsOneTimePasswordWithoutOperationLogSerialization() throws Exception {
+        String controller = new String(Files.readAllBytes(Paths.get(
+                "src/main/java/com/kuocai/cdn/controller/rest/SelfHostedNodeController.java")),
+                StandardCharsets.UTF_8);
+        String template = new String(Files.readAllBytes(Paths.get(
+                "src/main/resources/templates/admin/settings/self-hosted-node.html")),
+                StandardCharsets.UTF_8);
+        int installEndpoint = controller.indexOf("@PostMapping(\"install\")");
+        int nextMethod = controller.indexOf("private String controlPlaneUrl", installEndpoint);
+        String installBlock = controller.substring(installEndpoint, nextMethod);
+
+        assertFalse(installBlock.contains("@SysLog"));
+        assertTrue(installBlock.contains("request.getParameter(\"sshPassword\")"));
+        assertTrue(template.contains("密码仅用于本次重装，不会保存"));
+        assertTrue(template.contains("values.sshPassword=transientPassword"));
     }
 
     @Test
@@ -180,6 +253,58 @@ class SelfHostedCdnRouteTest {
         assertTrue(json.contains("\"domains\":[]"));
         assertEquals("configure_failed", domain.getDomainStatus());
         verify(domainConfigDao).update(any(), any());
+        verify(domainDao).updateById(domain);
+    }
+
+    @Test
+    void aliyunIcpBlockedDomainReceivesOnlyTheStatic451Configuration() {
+        SelfHostedGroupNodeDao groupNodeDao = mock(SelfHostedGroupNodeDao.class);
+        SelfHostedDomainConfigDao domainConfigDao = mock(SelfHostedDomainConfigDao.class);
+        CdnDomainDao domainDao = mock(CdnDomainDao.class);
+        when(groupNodeDao.selectList(any())).thenReturn(Collections.singletonList(
+                SelfHostedGroupNode.builder().groupId(2L).nodeId(1L).build()));
+        when(domainConfigDao.selectList(any())).thenReturn(Collections.singletonList(
+                SelfHostedDomainConfig.builder().id(3L).cdnDomainId(4L).nodeGroupId(2L)
+                        .status("icp_blocked").httpsEnabled(0).ipv6Enabled(0).build()));
+        when(domainDao.selectById(4L)).thenReturn(CdnDomain.builder().id(4L)
+                .domainName("blocked.example.com").route(CdnRoute.SELF_HOSTED_MAINLAND.getCode())
+                .domainStatus("offline").build());
+        SelfHostedCdnService service = new SelfHostedCdnService(mock(SelfHostedNodeDao.class),
+                mock(SelfHostedNodeGroupDao.class), groupNodeDao, domainConfigDao,
+                mock(SelfHostedCacheJobDao.class), mock(SelfHostedCacheJobNodeDao.class), domainDao,
+                mock(SelfHostedPortForwardDao.class));
+
+        String json = service.desiredConfig(
+                SelfHostedNode.builder().id(1L).desiredConfigVersion(5L).build()).toJSONString();
+
+        assertTrue(json.contains("\"domainName\":\"blocked.example.com\""));
+        assertTrue(json.contains("\"icpBlocked\":true"));
+        assertFalse(json.contains("originAddress"));
+    }
+
+    @Test
+    void aliyunIcpBlockPausesOnlyTheMatchedDomainConfiguration() {
+        SelfHostedDomainConfigDao domainConfigDao = mock(SelfHostedDomainConfigDao.class);
+        SelfHostedGroupNodeDao groupNodeDao = mock(SelfHostedGroupNodeDao.class);
+        CdnDomainDao domainDao = mock(CdnDomainDao.class);
+        when(groupNodeDao.selectList(any())).thenReturn(Collections.emptyList());
+        SelfHostedCdnService service = new SelfHostedCdnService(mock(SelfHostedNodeDao.class),
+                mock(SelfHostedNodeGroupDao.class), groupNodeDao, domainConfigDao,
+                mock(SelfHostedCacheJobDao.class), mock(SelfHostedCacheJobNodeDao.class), domainDao,
+                mock(SelfHostedPortForwardDao.class));
+        SelfHostedDomainConfig config = SelfHostedDomainConfig.builder().id(3L).cdnDomainId(4L)
+                .nodeGroupId(2L).status("enabled").desiredConfigVersion(7L).build();
+        CdnDomain domain = CdnDomain.builder().id(4L).domainName("blocked.example.com")
+                .route(CdnRoute.SELF_HOSTED_MAINLAND.getCode()).domainStatus("online").build();
+
+        service.markAliyunIcpBlocked(domain, config);
+
+        assertEquals("icp_blocked", config.getStatus());
+        assertEquals(8L, config.getDesiredConfigVersion());
+        assertEquals(AliyunIcpComplianceProbe.USER_MESSAGE, config.getLastError());
+        assertEquals("offline", domain.getDomainStatus());
+        assertEquals(AliyunIcpComplianceProbe.USER_MESSAGE, domain.getFailureReason());
+        verify(domainConfigDao).updateById(config);
         verify(domainDao).updateById(domain);
     }
 
@@ -290,6 +415,144 @@ class SelfHostedCdnRouteTest {
     }
 
     @Test
+    void streamModuleFailureKeepsCdnOnlineAndSkipsOnlyPortForwardRules() {
+        SelfHostedNodeDao nodeDao = mock(SelfHostedNodeDao.class);
+        SelfHostedGroupNodeDao groupNodeDao = mock(SelfHostedGroupNodeDao.class);
+        SelfHostedPortForwardDao portForwardDao = mock(SelfHostedPortForwardDao.class);
+        when(groupNodeDao.selectList(any())).thenReturn(Collections.singletonList(
+                SelfHostedGroupNode.builder().groupId(2L).nodeId(1L).build()));
+        when(portForwardDao.selectList(any())).thenReturn(Collections.singletonList(
+                SelfHostedPortForward.builder().id(9L).nodeGroupId(2L).status("enabled")
+                        .protocol("tcp").listenPort(18089).originHost("192.0.2.10").originPort(8080).build()));
+        when(portForwardDao.selectCount(any())).thenReturn(1L);
+        SelfHostedCdnService service = new SelfHostedCdnService(nodeDao,
+                mock(SelfHostedNodeGroupDao.class), groupNodeDao, mock(SelfHostedDomainConfigDao.class),
+                mock(SelfHostedCacheJobDao.class), mock(SelfHostedCacheJobNodeDao.class),
+                mock(CdnDomainDao.class), portForwardDao);
+        String warning = "当前 Nginx 的 stream 模块未加载，请安装 nginx-mod-stream 后重试";
+        SelfHostedNode node = SelfHostedNode.builder().id(1L).status("degraded").agentVersion("1.4.0")
+                .desiredConfigVersion(8L).appliedConfigVersion(7L).lastError(warning).build();
+        SelfHostedHeartbeatRequest heartbeat = new SelfHostedHeartbeatRequest();
+        heartbeat.setAppliedConfigVersion(7L);
+
+        service.heartbeat(node, heartbeat);
+        String config = service.desiredConfig(node).toJSONString();
+
+        assertEquals("online", node.getStatus());
+        assertEquals(warning, node.getLastError());
+        assertTrue(config.contains("\"portForwards\":[]"));
+        assertTrue(config.contains("\"portForwardWarning\""));
+
+        com.kuocai.cdn.dto.SelfHostedApplyResultRequest result =
+                new com.kuocai.cdn.dto.SelfHostedApplyResultRequest();
+        result.setVersion(8L);
+        result.setSuccess(true);
+        service.applyResult(node, result);
+        assertEquals("online", node.getStatus());
+        assertEquals(warning, node.getLastError());
+    }
+
+    @Test
+    void upgradedAgentClearsStaleStreamWarningAndRetriesPortForwardRules() {
+        SelfHostedNodeDao nodeDao = mock(SelfHostedNodeDao.class);
+        SelfHostedGroupNodeDao groupNodeDao = mock(SelfHostedGroupNodeDao.class);
+        SelfHostedPortForwardDao portForwardDao = mock(SelfHostedPortForwardDao.class);
+        when(groupNodeDao.selectList(any())).thenReturn(Collections.singletonList(
+                SelfHostedGroupNode.builder().groupId(2L).nodeId(1L).build()));
+        when(portForwardDao.selectList(any())).thenReturn(Collections.singletonList(
+                SelfHostedPortForward.builder().id(9L).nodeGroupId(2L).status("enabled")
+                        .protocol("tcp").listenPort(18089).originHost("192.0.2.10").originPort(8080).build()));
+        when(portForwardDao.selectCount(any())).thenReturn(1L);
+        SelfHostedCdnService service = new SelfHostedCdnService(nodeDao,
+                mock(SelfHostedNodeGroupDao.class), groupNodeDao, mock(SelfHostedDomainConfigDao.class),
+                mock(SelfHostedCacheJobDao.class), mock(SelfHostedCacheJobNodeDao.class),
+                mock(CdnDomainDao.class), portForwardDao);
+        String warning = "当前 Nginx 的 stream 模块未加载，请安装 nginx-mod-stream 后重试";
+        SelfHostedNode node = SelfHostedNode.builder().id(1L).status("online").agentVersion("1.5.11")
+                .desiredConfigVersion(8L).appliedConfigVersion(7L).lastError(warning).build();
+        SelfHostedHeartbeatRequest heartbeat = new SelfHostedHeartbeatRequest();
+        heartbeat.setAgentVersion("1.5.12");
+        heartbeat.setAppliedConfigVersion(7L);
+
+        service.heartbeat(node, heartbeat);
+
+        assertEquals("online", node.getStatus());
+        assertNull(node.getLastError());
+        assertTrue(service.desiredConfig(node).toJSONString().contains("\"ruleId\":9"));
+
+        node.setLastError(warning);
+        SelfHostedApplyResultRequest result = new SelfHostedApplyResultRequest();
+        result.setVersion(8L);
+        result.setSuccess(true);
+        service.applyResult(node, result);
+        assertNull(node.getLastError());
+    }
+
+    @Test
+    void nginxReloadSigpipeIsTreatedAsPortForwardCompatibilityWarning() {
+        SelfHostedNodeDao nodeDao = mock(SelfHostedNodeDao.class);
+        SelfHostedCdnService service = new SelfHostedCdnService(nodeDao,
+                mock(SelfHostedNodeGroupDao.class), mock(SelfHostedGroupNodeDao.class),
+                mock(SelfHostedDomainConfigDao.class), mock(SelfHostedCacheJobDao.class),
+                mock(SelfHostedCacheJobNodeDao.class), mock(CdnDomainDao.class),
+                mock(SelfHostedPortForwardDao.class));
+        String error = "Command '['nginx', '-s', 'reload']' died with <Signals.SIGPIPE: 13>.";
+        SelfHostedNode node = SelfHostedNode.builder().id(1L).status("degraded")
+                .agentVersion("1.2.0").desiredConfigVersion(8L).appliedConfigVersion(7L)
+                .lastError(error).build();
+        SelfHostedHeartbeatRequest heartbeat = new SelfHostedHeartbeatRequest();
+        heartbeat.setAppliedConfigVersion(7L);
+
+        service.heartbeat(node, heartbeat);
+
+        assertEquals("online", node.getStatus());
+        assertEquals(error, node.getLastError());
+        assertTrue(SelfHostedCdnService.isPortForwardCompatibilityError(error));
+        assertEquals("当前节点 Nginx 重载端口转发配置失败，请重新安装 Agent",
+                SelfHostedCdnService.portForwardCompatibilityWarning(node));
+    }
+
+    @Test
+    void legacyAgentDoesNotReceivePortForwardRules() {
+        SelfHostedGroupNodeDao groupNodeDao = mock(SelfHostedGroupNodeDao.class);
+        SelfHostedPortForwardDao portForwardDao = mock(SelfHostedPortForwardDao.class);
+        when(groupNodeDao.selectList(any())).thenReturn(Collections.singletonList(
+                SelfHostedGroupNode.builder().groupId(2L).nodeId(1L).build()));
+        when(portForwardDao.selectList(any())).thenReturn(Collections.singletonList(
+                SelfHostedPortForward.builder().id(9L).nodeGroupId(2L).status("enabled").build()));
+        SelfHostedCdnService service = new SelfHostedCdnService(mock(SelfHostedNodeDao.class),
+                mock(SelfHostedNodeGroupDao.class), groupNodeDao, mock(SelfHostedDomainConfigDao.class),
+                mock(SelfHostedCacheJobDao.class), mock(SelfHostedCacheJobNodeDao.class),
+                mock(CdnDomainDao.class), portForwardDao);
+
+        String config = service.desiredConfig(SelfHostedNode.builder()
+                .id(1L).agentVersion("1.0.0").desiredConfigVersion(8L).build()).toJSONString();
+
+        assertTrue(config.contains("\"portForwards\":[]"));
+        assertTrue(config.contains("版本过低"));
+    }
+
+    @Test
+    void compatibleAgentReceivesPortForwardRules() {
+        SelfHostedGroupNodeDao groupNodeDao = mock(SelfHostedGroupNodeDao.class);
+        SelfHostedPortForwardDao portForwardDao = mock(SelfHostedPortForwardDao.class);
+        when(groupNodeDao.selectList(any())).thenReturn(Collections.singletonList(
+                SelfHostedGroupNode.builder().groupId(2L).nodeId(1L).build()));
+        when(portForwardDao.selectList(any())).thenReturn(Collections.singletonList(
+                SelfHostedPortForward.builder().id(9L).nodeGroupId(2L).status("enabled").build()));
+        SelfHostedCdnService service = new SelfHostedCdnService(mock(SelfHostedNodeDao.class),
+                mock(SelfHostedNodeGroupDao.class), groupNodeDao, mock(SelfHostedDomainConfigDao.class),
+                mock(SelfHostedCacheJobDao.class), mock(SelfHostedCacheJobNodeDao.class),
+                mock(CdnDomainDao.class), portForwardDao);
+
+        String config = service.desiredConfig(SelfHostedNode.builder()
+                .id(1L).agentVersion("1.4.0").desiredConfigVersion(8L).build()).toJSONString();
+
+        assertTrue(config.contains("\"ruleId\":9"));
+        assertFalse(config.contains("portForwardWarning"));
+    }
+
+    @Test
     void agentConfigIncludesNodeCacheDiskAndCleanupPolicy() {
         SelfHostedGroupNodeDao groupNodeDao = mock(SelfHostedGroupNodeDao.class);
         when(groupNodeDao.selectList(any())).thenReturn(Collections.emptyList());
@@ -337,6 +600,27 @@ class SelfHostedCdnRouteTest {
 
         assertTrue(node.getDetectedDisksJson().contains("/dev/vdb1"));
         assertTrue(node.getDetectedDisksJson().contains("/data"));
+        verify(nodeDao).updateById(node);
+    }
+
+    @Test
+    void heartbeatPersistsLocalProtectionAfterNginxCannotWriteOssfs() {
+        SelfHostedNodeDao nodeDao = mock(SelfHostedNodeDao.class);
+        SelfHostedCdnService service = new SelfHostedCdnService(nodeDao,
+                mock(SelfHostedNodeGroupDao.class), mock(SelfHostedGroupNodeDao.class),
+                mock(SelfHostedDomainConfigDao.class), mock(SelfHostedCacheJobDao.class),
+                mock(SelfHostedCacheJobNodeDao.class), mock(CdnDomainDao.class),
+                mock(SelfHostedPortForwardDao.class));
+        SelfHostedNode node = SelfHostedNode.builder().id(7L).desiredConfigVersion(9L)
+                .appliedConfigVersion(8L).enabled(1).cacheLocalFallback(0).build();
+        SelfHostedHeartbeatRequest request = new SelfHostedHeartbeatRequest();
+        request.setAppliedConfigVersion(8L);
+        request.setLastError("缓存目录对 Nginx 工作进程不可写：/mnt/guangzhou-kuocai/kuocai-cdn-cache（用户 nginx）");
+
+        service.heartbeat(node, request);
+
+        assertEquals(1, node.getCacheLocalFallback());
+        assertEquals("degraded", node.getStatus());
         verify(nodeDao).updateById(node);
     }
 
@@ -423,15 +707,140 @@ class SelfHostedCdnRouteTest {
 
         assertTrue(source.indexOf("applied = apply_config(config, desired)")
                 < source.indexOf("process_cache_jobs(config, response.get(\"cacheJobs\"))"));
-        assertTrue(source.contains("\"agentVersion\": \"1.4.0\""));
+        assertTrue(source.contains("AGENT_VERSION = \"1.5.12\""));
+        assertTrue(source.contains("\"agentVersion\": AGENT_VERSION"));
+        assertTrue(source.contains("sys.argv[1] == \"--version\""));
+        assertTrue(source.contains("def reload_nginx():"));
+        assertTrue(source.contains("if not module_path and re.search"));
+        assertTrue(source.contains("\"        sendfile off;\""));
+        assertTrue(source.contains("proxy_cache_lock on"));
+        assertTrue(source.contains("proxy_cache_use_stale error timeout invalid_header updating"));
+        assertTrue(source.contains("slice %dm"));
+        assertTrue(source.contains("proxy_set_header Range $slice_range"));
+        assertTrue(source.contains("proxy_set_header Range $http_range"));
+        assertTrue(source.contains("limit_req_zone $server_name"));
+        assertTrue(source.contains("limit_conn_zone $server_name"));
+        assertTrue(source.contains("limit_conn kuocai_attack_conn_"));
+        assertFalse(source.contains("limit_conn zone=kuocai_attack_conn_"));
+        assertTrue(source.contains("limit_req_status 429"));
+        assertTrue(source.contains("limit_conn_status 429"));
+        assertTrue(source.contains("glob.glob(\"/usr/share/nginx/modules/*.conf\")"));
+        assertTrue(source.contains("ngx_stream_module\\.so[\\\"']?\\s*;"));
+        assertTrue(source.contains("def write_icp_blocked_domain_config("));
+        assertTrue(source.contains("return 451"));
+        assertTrue(source.contains("该域名目前未通过阿里云备案"));
+        assertTrue(source.contains("previous_workers = nginx_worker_pids()"));
+        assertTrue(source.contains("retire_previous_nginx_workers(previous_workers)"));
+        assertTrue(source.contains("blocks = [*query_maps, *attack_zones, \"\", *upstream, \"\","));
+        assertTrue(source.contains("failed_domain_filename"));
+        assertTrue(source.contains("was quarantined after validation failed"));
+        assertTrue(source.contains("urllib.parse.unquote(str(value or \"\").strip(), errors=\"strict\")"));
+        assertTrue(source.contains("return nginx_string(value)"));
+        assertTrue(source.contains("def nginx_worker_identity()"));
+        assertTrue(source.contains("def worker_can_write_cache("));
+        assertTrue(source.contains("缓存目录对 Nginx 工作进程不可写"));
         assertTrue(source.contains("def cpu_percent()"));
         assertTrue(source.contains("default_route_interfaces"));
         assertTrue(source.contains("def detected_disks()"));
+        assertTrue(source.contains("\"fuse.ossfs\""));
+        assertTrue(source.contains("MAX_REPORTED_BYTES = (1 << 63) - 1"));
         assertTrue(source.contains("def cleanup_low_frequency_cache"));
         assertTrue(source.contains("cachePolicy"));
         assertTrue(source.contains("listen 80 default_server"));
         assertTrue(source.contains("return 444"));
         assertTrue(source.contains("remove_distribution_default_server"));
+        assertTrue(source.contains("def prepare_statistics_batch()"));
+        assertTrue(source.contains("def report_statistics(config)"));
+        assertTrue(source.contains("/api/self-hosted/agent/statistics"));
+        assertTrue(source.contains("statistics_inode"));
+        assertTrue(source.contains("statistics_offset"));
+        assertTrue(source.contains("$upstream_status"));
+    }
+
+    @Test
+    void forceRedirectPageRendersTheSwitchFromStatus() throws Exception {
+        String template = new String(Files.readAllBytes(Paths.get(
+                "src/main/resources/templates/admin/domain/domain-setting-https.html")),
+                StandardCharsets.UTF_8);
+
+        assertTrue(template.contains("get('force_redirect').get('status') == 'on'"));
+        assertFalse(template.contains("get('force_redirect').get('redirectType') == 'https'"));
+    }
+
+    @Test
+    void attackProtectionControlsAreAdminOnlyAndUseIndependentDomainThresholds() throws Exception {
+        String template = new String(Files.readAllBytes(Paths.get(
+                "src/main/resources/templates/admin/domain/domain-setting-higher.html")),
+                StandardCharsets.UTF_8);
+        String controller = new String(Files.readAllBytes(Paths.get(
+                "src/main/java/com/kuocai/cdn/controller/rest/CdnDomainHigherController.java")),
+                StandardCharsets.UTF_8);
+
+        assertTrue(template.contains("单域名攻击熔断"));
+        assertTrue(template.contains("isAdmin and #strings.startsWith(domain.route, 'self_hosted')"));
+        assertTrue(template.contains("/CdnDomainHigher/saveAttackProtection"));
+        assertTrue(template.contains("selfHostedAttackMaxConnections"));
+        assertTrue(controller.contains("if (!isAdmin())"));
+        assertTrue(controller.contains("saveAttackProtection(cdnDomain, config)"));
+    }
+
+    @Test
+    void selfHostedAllFilesCacheRuleRemainsVisibleAndAddable() throws Exception {
+        String template = new String(Files.readAllBytes(Paths.get(
+                "src/main/resources/templates/admin/domain/domain-setting-cache.html")),
+                StandardCharsets.UTF_8);
+        String script = new String(Files.readAllBytes(Paths.get(
+                "src/main/resources/static/common/custom_cto.js")), StandardCharsets.UTF_8);
+
+        assertTrue(template.contains("#strings.startsWith(domain.route, 'self_hosted') && rule.get('match_type') == 'all'"));
+        assertTrue(template.contains("'tencent' == domain.route || #strings.startsWith(domain.route, 'self_hosted')"));
+        assertTrue(template.contains("20260726-self-hosted-all-cache-rule"));
+        assertTrue(script.contains("matchType === \"all\" || matchType === \"home_page\""));
+    }
+
+    @Test
+    void portForwardProxyProtocolIsAnExplicitPerRuleOption() throws Exception {
+        String template = new String(Files.readAllBytes(Paths.get(
+                "src/main/resources/templates/admin/domain/self-hosted-port-forward.html")),
+                StandardCharsets.UTF_8);
+        String schema = new String(Files.readAllBytes(Paths.get(
+                "src/main/java/com/kuocai/cdn/component/SelfHostedCdnSchemaInitializer.java")),
+                StandardCharsets.UTF_8);
+
+        assertTrue(template.contains("id=\"proxyProtocolEnabled\""));
+        assertTrue(template.contains("proxyProtocolEnabled: document.getElementById('proxyProtocolEnabled').checked"));
+        assertTrue(template.contains("源站必须支持并启用 PROXY Protocol"));
+        assertTrue(schema.contains("proxy_protocol_enabled TINYINT NOT NULL DEFAULT 0"));
+        assertTrue(schema.contains("ADD COLUMN proxy_protocol_enabled"));
+    }
+
+    @Test
+    void adminMarksSharedStoragePerNodeInsteadOfPerSchedulingGroup() throws Exception {
+        String template = new String(Files.readAllBytes(Paths.get(
+                "src/main/resources/templates/admin/settings/self-hosted-node.html")), StandardCharsets.UTF_8);
+        String schema = new String(Files.readAllBytes(Paths.get(
+                "src/main/java/com/kuocai/cdn/component/SelfHostedCdnSchemaInitializer.java")),
+                StandardCharsets.UTF_8);
+
+        assertTrue(template.contains("id=\"nodeCacheStorageKey\""));
+        assertTrue(template.contains("同一存储："));
+        assertTrue(template.contains("sharedCacheLeader"));
+        assertFalse(template.contains("id=\"groupSharedCache\""));
+        assertTrue(schema.contains("cache_storage_key VARCHAR(128)"));
+        assertTrue(template.contains("id=\"nodeCacheStorageWriter\""));
+        assertTrue(template.contains("首选写入节点"));
+        assertTrue(schema.contains("cache_storage_writer TINYINT"));
+        assertTrue(schema.contains("cache_local_fallback TINYINT"));
+        assertTrue(schema.contains("idx_self_hosted_node_cache_storage"));
+        assertTrue(schema.contains("idx_self_hosted_node_cache_writer"));
+        assertTrue(schema.contains("self_hosted_statistics_batch"));
+        assertTrue(schema.contains("self_hosted_domain_metric"));
+        assertTrue(schema.contains("uk_self_hosted_domain_metric"));
+        String statisticsStorage = new String(Files.readAllBytes(Paths.get(
+                "src/main/java/com/kuocai/cdn/service/SelfHostedDomainStatisticsStorageService.java")),
+                StandardCharsets.UTF_8);
+        assertTrue(statisticsStorage.contains("ROUND(SUM(edge_bytes)*8/300)"));
+        assertTrue(statisticsStorage.contains("ROUND(SUM(origin_bytes)*8/300)"));
     }
 
     @Test
@@ -441,6 +850,10 @@ class SelfHostedCdnRouteTest {
 
         assertTrue(source.contains("proxy_force_ranges on"));
         assertTrue(source.contains("proxy_cache_revalidate on"));
+        assertTrue(source.contains("def ignores_origin_cache_headers("));
+        assertTrue(source.contains("proxy_ignore_headers X-Accel-Expires Expires Cache-Control;"));
+        assertTrue(source.contains("urllib.parse.unquote(value.strip(), errors=\"strict\") == \"/\""));
+        assertTrue(source.contains("options, default_rule)"));
         assertTrue(source.contains("valid_referers"));
         assertTrue(source.contains("secure_link_md5"));
         assertTrue(source.contains("proxy_set_header %s %s"));
@@ -451,6 +864,7 @@ class SelfHostedCdnRouteTest {
         assertTrue(source.contains("followRedirectStatus"));
         assertTrue(source.contains("def write_port_forward_config"));
         assertTrue(source.contains("udp reuseport"));
+        assertTrue(source.contains("proxy_protocol on;"));
         assertTrue(source.contains("stream {"));
     }
 

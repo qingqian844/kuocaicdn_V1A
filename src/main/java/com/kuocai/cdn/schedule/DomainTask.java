@@ -18,6 +18,7 @@ import com.kuocai.cdn.service.domain.operation.AliyunDomainServiceImpl;
 import com.kuocai.cdn.service.domain.operation.ICdnPlatformService;
 import com.kuocai.cdn.service.factory.CdnPlatformFactory;
 import com.kuocai.cdn.util.Assert;
+import com.kuocai.cdn.util.AliyunIcpComplianceProbe;
 import com.kuocai.cdn.util.DomainSyncFailureClassifier;
 import com.kuocai.cdn.util.EdgeOneFailureReasonFormatter;
 import com.kuocai.cdn.util.JedisUtil;
@@ -331,6 +332,9 @@ public class DomainTask {
     public void notifyLongTimeNoUseDomain() {
         List<CdnDomain> cdnDomains = cdnDomainService.queryByObj(CdnDomain.builder().domainStatus("offline").build());
         for (CdnDomain cdnDomain : cdnDomains) {
+            if (AliyunIcpComplianceProbe.isBlockedReason(cdnDomain.getFailureReason())) {
+                continue;
+            }
             if (!KuocaiDateUtil.isOverDays(cdnDomain.getUpdateTime(), 6)) {
                 continue;
             }
@@ -362,6 +366,9 @@ public class DomainTask {
     public void deleteLongTimeNoUseDomain() {
         List<CdnDomain> cdnDomains = cdnDomainService.queryByObj(CdnDomain.builder().domainStatus("offline").build());
         for (CdnDomain cdnDomain : cdnDomains) {
+            if (AliyunIcpComplianceProbe.isBlockedReason(cdnDomain.getFailureReason())) {
+                continue;
+            }
             if (!KuocaiDateUtil.isOverDays(cdnDomain.getUpdateTime(), 7)) {
                 continue;
             }

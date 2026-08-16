@@ -15,7 +15,6 @@ import com.kuocai.cdn.enumeration.domainmerage.CdnRoute;
 import com.kuocai.cdn.enumeration.domainmerage.domain.QueryStatisticsEnum;
 import com.kuocai.cdn.enumeration.domainmerage.route.CdnOperationRoute;
 import com.kuocai.cdn.exception.BusinessException;
-import com.kuocai.cdn.exception.CdnHuaweiException;
 import com.kuocai.cdn.service.domain.statistics.ICdnStatisticsPlatformService;
 import com.kuocai.cdn.service.factory.CdnStatisticsPlatformFactory;
 import com.kuocai.cdn.util.Assert;
@@ -238,6 +237,7 @@ public class CdnDomainStatisticsService {
         VisitsStatistics visitsResult = new VisitsStatistics();
         // Http状态码
         HttpCodeStatusStatistics httpCodeStatusResult = new HttpCodeStatusStatistics();
+        boolean hasSkippedStatisticsFailure = false;
 
         for (Map.Entry<String, List<CdnDomain>> cdnDomainEntry : cdnDomainGroup.entrySet()) {
             String route = cdnDomainEntry.getKey();
@@ -311,7 +311,9 @@ public class CdnDomainStatisticsService {
                             log.warn("统计忽略无效域名批次：route={}, domains={}, msg={}", route, domainNames, msg);
                             continue;
                         }
-                        throw e;
+                        log.warn("跳过统计失败批次：route={}, domains={}, type={}, userId={}, msg={}",
+                                route, domainNames, type, userId, msg);
+                        hasSkippedStatisticsFailure = true;
                     }
                 }
             }
@@ -338,8 +340,10 @@ public class CdnDomainStatisticsService {
         result = calcVirtualData(userId, result, type);
         List<String> labels = getLabels(start, end);
         result.put("labels", labels);
-        JedisUtil.setJson(key, result, KuoCaiConstants.smartCacheTime(start, end));
-        log.info("Redis中设置缓存，key：{}", key);
+        if (!hasSkippedStatisticsFailure) {
+            JedisUtil.setJson(key, result, KuoCaiConstants.smartCacheTime(start, end));
+            log.info("Redis中设置缓存，key：{}", key);
+        }
         return result;
     }
 
@@ -350,9 +354,8 @@ public class CdnDomainStatisticsService {
             case RESOURCE:
                 try {
                     result.put(RESOURCE, platformService.queryResourceStatistics(domainName, start, end));
-                } catch (CdnHuaweiException e) {
-                    log.error("查询域名统计信息，域名：{}, 开始时间：{}，结束时间：{}，查询类型：{}, 用户ID：{}", domainName, start, end, type, userId);
-                    throw new BusinessException(e.getMessage()).setCause(e).log();
+                } catch (Exception e) {
+                    throw new BusinessException(e.getMessage()).setCause(e);
                 }
                 break;
             case VISITS:
@@ -391,7 +394,15 @@ public class CdnDomainStatisticsService {
         return domain != null
                 && Assert.notEmpty(domain.getRoute())
                 && route.equals(domain.getRoute())
-                && Assert.notEmpty(domain.getDomainName());
+                && Assert.notEmpty(domain.getDomainName())
+                && isStatisticsEligibleStatus(domain.getDomainStatus());
+    }
+
+    private static boolean isStatisticsEligibleStatus(String status) {
+        return Assert.isEmpty(status)
+                || (!"configuring".equals(status)
+                && !"configure_failed".equals(status)
+                && !"deleted".equals(status));
     }
 
     public List<String> getLabels(DateTime start, DateTime end) {

@@ -31,6 +31,7 @@ public class SelfHostedPortForward implements Serializable {
     private Integer listenPort;
     private String originHost;
     private Integer originPort;
+    private Integer proxyProtocolEnabled;
     @JsonSerialize(using = ToStringSerializer.class)
     private Long nodeGroupId;
     private String status;

@@ -171,6 +171,7 @@ public class CdnDomainSourcesController extends BaseController {
             ICdnPlatformService iCdnPlatformService = CdnPlatformFactory.getCdnPlatform(cdnDomain.getRoute());
             iCdnPlatformService.saveSourceStationConfig(cdnDomain, vo);
         } catch (Exception e) {
+            log.error("修改域名 {} 源站配置失败", cdnDomain.getDomainName(), e);
             return RespResult.fail(e.getMessage());
         }
         // 修改本地加速域名状态为配置中

@@ -22,6 +22,8 @@ public class DomainAdvancedInfo {
 
     private Compress compress;
 
+    private AttackProtection attack_protection;
+
     @Data
     @Builder
     @AllArgsConstructor
@@ -106,5 +108,16 @@ public class DomainAdvancedInfo {
          * 压缩格式，内容总长度不可超过200个字符， 使用","分隔，每组内容不可超过50个字符， 开启状态下，首次传空时默认值为.js,.html,.css,.xml,.json,.shtml,.htm，否则为上次设置的结果。
          */
         private String file_type;
+    }
+
+    @Data
+    @Builder
+    @AllArgsConstructor
+    @NoArgsConstructor
+    public static class AttackProtection {
+        private String status;
+        private Integer requestRate;
+        private Integer burst;
+        private Integer maxConnections;
     }
 }

@@ -265,11 +265,11 @@
             <!-- Card 防盗链配置 -->
             <div th:if="${domain.route == 'tencent_edgeone' or domain.edgeOneIncluded}" class="card mb-3 mb-lg-5">
                 <div class="card-header card-header-content-md-between">
-                    <h3 class="card-header-title">EdgeOne 安全防护策略</h3>
+                    <h3 class="card-header-title">Web 安全防护策略</h3>
                 </div>
                 <div class="card-body">
                     <div class="alert alert-soft-primary" role="alert">
-                        对接腾讯云 EdgeOne Web 安全策略，可配置托管规则、Bot 管理、速率限制和例外规则。腾讯 EO 的 WAF、Bot 和 HTTP DDoS 属于根站点共享策略，同一根域名下的加速域名会共同生效；速率限制和例外规则仍按匹配条件生效。
+                        可配置托管规则、Bot 管理、速率限制和例外规则。WAF、Bot 和 HTTP DDoS 属于根站点共享策略，同一根域名下的加速域名会共同生效；速率限制和例外规则仍按匹配条件生效。
                     </div>
 
                     <div class="row">
@@ -897,7 +897,7 @@
     <script th:src="@{common/layer/layer.js}"></script>
     <script th:src="@{common/util/reg.js}"></script>
     <script th:src="@{common/custom.js}"></script>
-    <script th:src="@{common/custom_ceo.js(v='20260719-logout-fix')}"></script>
+    <script th:src="@{common/custom_ceo.js(v='20260725-provider-redaction')}"></script>
     <script th:src="@{common/custom_cmo.js}"></script>
     <script th:src="@{common/custom_cto.js(v='20260715-edgeone-security-dirty-modules')}"></script>
     <script th:src="@{common/edgeone_security_policy_20260715.js(v='df4f32e')}"></script>

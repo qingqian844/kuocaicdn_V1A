@@ -15,7 +15,7 @@
 将整个 `deploy/` 目录上传到服务器，并把最新开源版 JAR 放入：
 
 ```text
-deploy/packages/KuocaiCDN-K2.1.4.0.jar
+deploy/packages/KuocaiCDN-K2.2.1.0.jar
 ```
 
 JAR 文件名不限。不需要手动创建 `env/app.env`，安装器会自动生成。

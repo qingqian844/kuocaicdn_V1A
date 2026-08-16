@@ -16,6 +16,7 @@ import com.kuocai.cdn.constant.TransactionOrderPayType;
 import com.kuocai.cdn.constant.TransactionOrderStatus;
 import com.kuocai.cdn.constant.TransactionOrderType;
 import com.kuocai.cdn.entity.*;
+import com.kuocai.cdn.enumeration.domainmerage.CdnRoute;
 import com.kuocai.cdn.exception.BusinessException;
 import com.kuocai.cdn.service.domain.operation.ICdnPlatformService;
 import com.kuocai.cdn.service.factory.CdnPlatformFactory;
@@ -57,6 +58,8 @@ public class FlowBillingService {
     private final SmsAsync smsAsync;
     private final PurchasedFlowDetailService purchasedFlowDetailService;
     private final MongoTemplate mongoTemplate;
+    @Autowired(required = false)
+    private CdnDomainRouteBindingService routeBindingService;
 
     FlowBillingService(SysUserService sysUserService, CdnDomainService cdnDomainService, PurchasedFlowService purchasedFlowService,
                        CdnDomainStatisticsService cdnDomainStatisticsService, TransactionOrderService transactionOrderService, SysUserAccountService sysUserAccountService,
@@ -961,9 +964,19 @@ public class FlowBillingService {
     public void userFlowBilling(Long userId, List<CdnDomain> userCdnDomains, DateTime start, DateTime end) {
         log.info("User[{}] flow billing started, domains: [{}], period: [{} -> {}]",
                 userId, toDomainNames(userCdnDomains), start, end);
-        JSONObject resource;
+        List<CdnDomain> billingDomains = routeBindingService == null
+                ? userCdnDomains : routeBindingService.expandForStatistics(userCdnDomains);
+        Map<String, List<CdnDomain>> domainsByRoute = billingDomains.stream()
+                .collect(Collectors.groupingBy(
+                        domain -> ObjectUtil.defaultIfNull(domain.getRoute(), CdnRoute.HUAWEI.getCode()),
+                        TreeMap::new,
+                        Collectors.toList()));
+        Map<String, Long> observedByRoute = new LinkedHashMap<>();
         try {
-            resource = getResource(userId, userCdnDomains, start, end);
+            for (Map.Entry<String, List<CdnDomain>> entry : domainsByRoute.entrySet()) {
+                JSONObject resource = getResource(userId, entry.getValue(), start, end);
+                observedByRoute.put(entry.getKey(), extractUsedFlow(resource));
+            }
         } catch (BusinessException e) {
             log.error("Failed to query flow statistics for user[{}]", userId, e);
             return;
@@ -979,8 +992,10 @@ public class FlowBillingService {
             billingLogic.setTime(startStr);
         }
 
-        long observedFlow = extractUsedFlow(resource);
-        long billedFlow = ObjectUtil.defaultIfNull(billingLogic.getSummary(), 0L);
+        long observedFlow = observedByRoute.values().stream().mapToLong(Long::longValue).sum();
+        Map<String, Long> billedByRoute = initializeRouteSummaries(billingLogic, observedByRoute);
+        long billedFlow = billedByRoute.values().stream().mapToLong(Long::longValue).sum();
+        billingLogic.setRouteSummaries(new LinkedHashMap<>(billedByRoute));
         log.info("User[{}] flow billing - observed: {}, billed: {}", userId, observedFlow, billedFlow);
 
         if (observedFlow <= 0L) {
@@ -992,7 +1007,9 @@ public class FlowBillingService {
             return;
         }
 
-        if (billedFlow >= observedFlow) {
+        boolean hasIncrementalFlow = observedByRoute.entrySet().stream()
+                .anyMatch(entry -> entry.getValue() > ObjectUtil.defaultIfNull(billedByRoute.get(entry.getKey()), 0L));
+        if (!hasIncrementalFlow) {
             billingLogic.setPromise("resolved");
             billingLogic.setUpdateTime(KuocaiDateUtil.getCurrentTime());
             mongoTemplate.save(billingLogic);
@@ -1001,24 +1018,63 @@ public class FlowBillingService {
             return;
         }
 
-        long incrementalFlow = observedFlow - billedFlow;
         billingLogic.setPromise("pending");
         mongoTemplate.save(billingLogic);
-        try {
-            flowStatement(userCdnDomains, incrementalFlow, userId, start, end);
-        } catch (Exception e) {
-            billingLogic.setPromise("rejected");
+        long totalIncrementalFlow = 0L;
+        for (Map.Entry<String, Long> entry : observedByRoute.entrySet()) {
+            String route = entry.getKey();
+            long routeObserved = entry.getValue();
+            long routeBilled = ObjectUtil.defaultIfNull(billedByRoute.get(route), 0L);
+            if (routeObserved <= routeBilled) {
+                continue;
+            }
+            long incrementalFlow = routeObserved - routeBilled;
+            try {
+                flowStatement(domainsByRoute.get(route), incrementalFlow, userId, start, end);
+            } catch (Exception e) {
+                billingLogic.setPromise("rejected");
+                billingLogic.setUpdateTime(KuocaiDateUtil.getCurrentTime());
+                mongoTemplate.save(billingLogic);
+                log.error("User[{}] route[{}] flow billing failed", userId, route, e);
+                return;
+            }
+            totalIncrementalFlow += incrementalFlow;
+            billedByRoute.put(route, routeObserved);
+            billingLogic.setRouteSummaries(new LinkedHashMap<>(billedByRoute));
+            billingLogic.setSummary(billedByRoute.values().stream().mapToLong(Long::longValue).sum());
             billingLogic.setUpdateTime(KuocaiDateUtil.getCurrentTime());
             mongoTemplate.save(billingLogic);
-            log.error("User[{}] flow billing failed", userId, e);
-            return;
         }
 
-        billingLogic.setSummary(observedFlow);
+        billingLogic.setRouteSummaries(new LinkedHashMap<>(billedByRoute));
+        billingLogic.setSummary(billedByRoute.values().stream().mapToLong(Long::longValue).sum());
         billingLogic.setPromise("resolved");
         billingLogic.setUpdateTime(KuocaiDateUtil.getCurrentTime());
         mongoTemplate.save(billingLogic);
-        log.info("User[{}] flow billing finished, incremental flow: {}", userId, incrementalFlow);
+        log.info("User[{}] flow billing finished, incremental flow: {}, routes: {}",
+                userId, totalIncrementalFlow, observedByRoute);
+    }
+
+    static Map<String, Long> initializeRouteSummaries(FlowBillingLogic billingLogic,
+                                                       Map<String, Long> observedByRoute) {
+        Map<String, Long> result = new LinkedHashMap<>();
+        if (billingLogic.getRouteSummaries() != null && !billingLogic.getRouteSummaries().isEmpty()) {
+            billingLogic.getRouteSummaries().forEach((route, value) ->
+                    result.put(route, Math.max(ObjectUtil.defaultIfNull(value, 0L), 0L)));
+            return result;
+        }
+
+        long legacyBilled = Math.max(ObjectUtil.defaultIfNull(billingLogic.getSummary(), 0L), 0L);
+        for (Map.Entry<String, Long> entry : observedByRoute.entrySet()) {
+            long allocated = Math.min(Math.max(entry.getValue(), 0L), legacyBilled);
+            result.put(entry.getKey(), allocated);
+            legacyBilled -= allocated;
+        }
+        if (legacyBilled > 0L && !result.isEmpty()) {
+            String firstRoute = result.keySet().iterator().next();
+            result.put(firstRoute, result.get(firstRoute) + legacyBilled);
+        }
+        return result;
     }
 
     public void userFlowBilling(Map.Entry<Long, List<CdnDomain>> userIdEntry, DateTime start, DateTime end) {

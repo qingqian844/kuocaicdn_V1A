@@ -35,6 +35,30 @@ class CdnDomainStatisticsServiceTest {
     }
 
     @Test
+    void excludesDomainsThatCannotProduceProviderStatistics() {
+        for (String status : new String[]{"configuring", "configure_failed", "deleted"}) {
+            CdnDomain domain = CdnDomain.builder()
+                    .route(CdnRoute.BAIDU.getCode())
+                    .domainName("invalid.example.com")
+                    .domainStatus(status)
+                    .build();
+
+            assertFalse(CdnDomainStatisticsService.shouldIncludeStatisticsDomain(domain, CdnRoute.BAIDU.getCode()));
+        }
+    }
+
+    @Test
+    void includesOfflineDomainForHistoricalStatistics() {
+        CdnDomain domain = CdnDomain.builder()
+                .route(CdnRoute.BAIDU.getCode())
+                .domainName("offline.example.com")
+                .domainStatus("offline")
+                .build();
+
+        assertTrue(CdnDomainStatisticsService.shouldIncludeStatisticsDomain(domain, CdnRoute.BAIDU.getCode()));
+    }
+
+    @Test
     void displaysCloudTrafficInDecimalGbWithoutChangingRawBytes() {
         long accessBytes = 603_750_000_000L;
         long originBytes = 505_920_000_000L;
