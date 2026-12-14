@@ -7,13 +7,15 @@
 </head>
 <body>
 
-<header id="header" class="navbar navbar-expand-lg navbar-end navbar-absolute-top navbar-dark navbar-show-hide"
+<header data-kuocai-public-fallback id="header" class="navbar navbar-expand-lg navbar-end navbar-absolute-top navbar-dark navbar-show-hide"
         data-hs-header-options='{
             "fixMoment": 1000,
             "fixEffect": "slide"
           }'>
 
     <div class="container">
+        <script defer src="/common/plugin-platform-front.js"></script>
+        <link rel="stylesheet" href="/common/plugin-platform-front.css">
         <nav class="js-mega-menu navbar-nav-wrap">
             <!-- Default Logo -->
             <a class="navbar-brand" href="index" aria-label="Front">
@@ -88,7 +90,7 @@
     </div>
 </header>
 
-<footer id="footer" th:class="${customFooterEnabled and !openAgent} ? '' : 'bg-dark'">
+<footer data-kuocai-public-fallback id="footer" th:class="${customFooterEnabled and !openAgent} ? '' : 'bg-dark'">
     <th:block th:if="${customFooterEnabled and !openAgent}">
         <style th:if="${websiteFooterCodeConfig != null and !#strings.isEmpty(websiteFooterCodeConfig.cssCode)}"
                th:utext="${websiteFooterCodeConfig.cssCode}"></style>
@@ -208,16 +210,16 @@
 <!--                </ul>-->
                 <!-- End List -->
                 <div class="row">
-                    <div class="col-6 text-center">
+                    <div class="col-6 text-center" th:if="${websiteBaseConfig != null and !#strings.isEmpty(#strings.trim(websiteBaseConfig.wechatQrCodeImg))}">
                         <div style="max-width: 180px;">
-                            <img th:src="${websiteBaseConfig != null and !#strings.isEmpty(websiteBaseConfig.wechatQrCodeImg)} ? ${websiteBaseConfig.wechatQrCodeImg} : @{common/images/59872277_1707142593.jpeg}"
+                            <img th:src="${websiteBaseConfig.wechatQrCodeImg}"
                                  alt="公众号二维码" class="img-fluid" loading="lazy">
                         </div>
                         <h6 class="text-white mt-3">公众号</h6>
                     </div>
-                    <div class="col-6 text-center">
+                    <div class="col-6 text-center" th:if="${websiteBaseConfig != null and !#strings.isEmpty(#strings.trim(websiteBaseConfig.qqGroupQrCodeImg))}">
                         <div style="max-width: 180px;">
-                            <img th:src="${websiteBaseConfig != null and !#strings.isEmpty(websiteBaseConfig.qqGroupQrCodeImg)} ? ${websiteBaseConfig.qqGroupQrCodeImg} : @{common/images/4583752_1709117981.jpeg}"
+                            <img th:src="${websiteBaseConfig.qqGroupQrCodeImg}"
                                  alt="QQ群二维码" class="img-fluid" loading="lazy">
                         </div>
                         <h6 class="text-white mt-3">QQ 群</h6>

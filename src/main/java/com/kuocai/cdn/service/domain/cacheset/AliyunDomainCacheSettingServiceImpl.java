@@ -13,7 +13,6 @@ import com.kuocai.cdn.exception.CdnHuaweiException;
 import com.kuocai.cdn.service.base.BaseService;
 import com.kuocai.cdn.vo.cacheset.CacheTaskVo;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -24,12 +23,6 @@ import static com.kuocai.cdn.api.aliyun.cdn.AliyunCdnErrorCodeHandler.catchExcep
 @Slf4j
 @Service
 public class AliyunDomainCacheSettingServiceImpl extends BaseService<CdnDomain> implements ICdnCacheSettingPlatformService {
-
-    private final Client aliyunCdnClient;
-
-    AliyunDomainCacheSettingServiceImpl(@Qualifier("aliyunCdnClient") Client aliyunCdnClient) {
-        this.aliyunCdnClient = aliyunCdnClient;
-    }
 
     private Client getClient() throws BusinessException {
         try {

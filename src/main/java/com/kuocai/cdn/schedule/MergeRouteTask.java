@@ -1,25 +1,21 @@
 package com.kuocai.cdn.schedule;
 
-import cn.hutool.core.collection.ListUtil;
 import com.kuocai.cdn.api.tencent.dns.ModifyRecordResponse;
 import com.kuocai.cdn.api.tencent.dns.TencentApi;
 import com.kuocai.cdn.api.tencent.dns.dto.ModifyRecordDTO;
 import com.kuocai.cdn.api.tencent.dns.properties.TencentDns;
-import com.kuocai.cdn.config.SystemConfig;
 import com.kuocai.cdn.entity.CdnDomain;
-import com.kuocai.cdn.enumeration.domainmerage.CdnRoute;
+import com.kuocai.cdn.enumeration.domainmerage.route.CdnOperationRoute;
 import com.kuocai.cdn.service.CdnDomainService;
 import com.kuocai.cdn.util.Assert;
+import com.kuocai.cdn.util.MergeRouteUtil;
 import com.tencentcloudapi.common.exception.TencentCloudSDKException;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
-import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import javax.annotation.Resource;
-import java.time.LocalDateTime;
 import java.util.List;
 
 /**
@@ -39,57 +35,41 @@ public class MergeRouteTask {
      */
     @Scheduled(cron = "0 0 * * * *")
     public void doChange() {
-        String curRoute = "";
-        String huaweiWorkHours = SystemConfig.mergeCdnApiConfig.getHuaweiWorkHours();
-        String volcanicWorkHours = SystemConfig.mergeCdnApiConfig.getVolcanicWorkHours();
-
-        String[] huaweiHours = huaweiWorkHours.split(";");
-        String[] volcanicHours = volcanicWorkHours.split(";");
-
-        if (ListUtil.toList(huaweiHours).contains(String.valueOf(LocalDateTime.now().getHour()))) {
-            curRoute = CdnRoute.HUAWEI.getCode();
+        CdnOperationRoute route = MergeRouteUtil.getCurrentRoute();
+        // Empty, conflicting or unscheduled configuration must never submit an empty DNS value.
+        if (route == null) {
+            log.info("融合线路未配置有效的当前时段，保留原解析");
+            return;
         }
-        if (ListUtil.toList(volcanicHours).contains(String.valueOf(LocalDateTime.now().getHour()))) {
-            curRoute = CdnRoute.VOLCENGINE.getCode();
+        List<CdnDomain> domains = cdnDomainService.queryMergeDomains();
+        if (Assert.isEmpty(domains)) return;
+        String zone = TencentDns.LOCAL_DOMAIN_NAME;
+        if (Assert.isEmpty(zone) || Assert.isEmpty(TencentDns.SECRET_ID) || Assert.isEmpty(TencentDns.SECRET_KEY)) {
+            log.warn("融合线路缺少 DNS 配置，已保留原解析");
+            return;
         }
-        // 查询所有融合线路的域名
-        List<CdnDomain> cdnDomains = cdnDomainService.queryMergeDomains();
-        for (CdnDomain cdnDomain : cdnDomains) {
-            if (Assert.isEmpty(cdnDomain.getCnameHuawei())) {
-                continue;
-            }
-            if (Assert.isEmpty(cdnDomain.getCnameVolcengine())) {
-                continue;
-            }
-            String cname = "";
-            if (CdnRoute.HUAWEI.getCode().equals(curRoute)) {
-                cname = cdnDomain.getCnameHuawei();
-            }
-            if (CdnRoute.VOLCENGINE.getCode().equals(curRoute)) {
-                cname = cdnDomain.getCnameVolcengine();
-            }
-            Long tencentDnsId = cdnDomain.getTencentDnsId();
-            // TODO 根据ID更新腾讯DNS对应的值为cname
-            ModifyRecordDTO modifyRecordDTO = new ModifyRecordDTO();
-            //hv.kedaya.site.fn06qv3y.kuocaidns.com
-            String oldCname = cdnDomain.getCname().replace("." + TencentDns.LOCAL_DOMAIN_NAME, "");
-//            modifyRecordDTO.setDomain(TencentDns.LOCAL_DOMAIN_NAME).setSubDomain(cdnDomain.getDomainName() + "." + RandomUtil.randomString(8)).setValue(cname);
-            modifyRecordDTO.setDomain(TencentDns.LOCAL_DOMAIN_NAME).setSubDomain(oldCname).setValue(cname);
-            modifyRecordDTO.setRecordId(cdnDomain.getTencentDnsId());
+        for (CdnDomain domain : domains) {
+            if (domain == null || Assert.isEmpty(domain.getCnameHuawei()) || Assert.isEmpty(domain.getCnameVolcengine())
+                    || Assert.isEmpty(domain.getCname()) || domain.getTencentDnsId() == null) continue;
+            String cname = route == CdnOperationRoute.HUAWEI ? domain.getCnameHuawei() : domain.getCnameVolcengine();
+            String suffix = "." + zone;
+            String previous = domain.getCname();
+            if (!previous.endsWith(suffix) || previous.length() == suffix.length()) continue;
+            ModifyRecordDTO change = new ModifyRecordDTO();
+            change.setDomain(zone).setSubDomain(previous.substring(0, previous.length() - suffix.length())).setValue(cname);
+            change.setRecordId(domain.getTencentDnsId());
             try {
-                ModifyRecordResponse modifyRecordResponse = TencentApi.modifyRecord(modifyRecordDTO);
-                // 如果返回有记录id，说明返回成功
-                if (!Assert.isEmpty(modifyRecordResponse.getRecordId())) {
-                    // 自己定义括彩云的
-                    cdnDomain.setCname(modifyRecordDTO.getSubDomain() + "." + TencentDns.LOCAL_DOMAIN_NAME);
-                    cdnDomain.setTencentDnsId(modifyRecordResponse.getRecordId());
-                    cdnDomain = cdnDomainService.save(cdnDomain);
+                ModifyRecordResponse response = TencentApi.modifyRecord(change);
+                if (response == null || Assert.isEmpty(response.getRecordId())) {
+                    log.warn("融合线路未收到有效的 DNS 更新回执");
+                    continue;
                 }
+                domain.setTencentDnsId(response.getRecordId());
+                cdnDomainService.save(domain);
+                log.info("融合线路已切换到 {}", route.getRoute());
             } catch (TencentCloudSDKException e) {
-                // TODO 异常处理
+                log.warn("融合线路更新失败，未确认切换，错误类型 {}", e.getClass().getSimpleName());
             }
-
-            log.info("更新域名【{}】使用的路线为【{}】", cdnDomain.getDomainName(), cname);
         }
     }
 }

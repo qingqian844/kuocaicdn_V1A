@@ -12,6 +12,7 @@ import lombok.extern.slf4j.Slf4j;
  */
 @Slf4j
 public class TencentApi {
+    private static java.util.function.Supplier<DnspodClient> clientFactory = DnspodClient::getDnsClient;
 
     private TencentApi() {
     }
@@ -27,7 +28,7 @@ public class TencentApi {
      */
     public static CreateRecordResponse createRecord(CreateRecordDTO recordRequest) throws TencentCloudSDKException {
         try {
-            return DnspodClient.getDnsClient().createRecord(recordRequest);
+            return clientFactory.get().createRecord(recordRequest);
         } catch (TencentCloudSDKException e) {
             String error = "添加记录失败：{}";
             log.error(error, e.getMessage());
@@ -45,7 +46,7 @@ public class TencentApi {
      */
     public static ModifyRecordResponse modifyRecord(ModifyRecordDTO modifyRecordDTO) throws TencentCloudSDKException {
         try {
-            return DnspodClient.getDnsClient().modifyRecord(modifyRecordDTO);
+            return clientFactory.get().modifyRecord(modifyRecordDTO);
         } catch (TencentCloudSDKException e) {
             String error = "修改记录失败：{}";
             log.error(error, e.getMessage());
@@ -65,7 +66,7 @@ public class TencentApi {
      */
     public static DeleteRecordResponse deleteRecord(DeleteRecordDTO deleteRecordRequest) throws TencentCloudSDKException {
         try {
-            return DnspodClient.getDnsClient().deleteRecord(deleteRecordRequest);
+            return clientFactory.get().deleteRecord(deleteRecordRequest);
         } catch (TencentCloudSDKException e) {
             String error = "删除记录失败：{}";
             log.error(error, e.getMessage());

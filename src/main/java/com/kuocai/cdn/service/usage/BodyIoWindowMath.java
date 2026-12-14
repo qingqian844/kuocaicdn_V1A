@@ -1,0 +1,22 @@
+package com.kuocai.cdn.service.usage;
+import java.util.*;
+/** Main-approved A: actual in-window events, fixed UTC-second buckets, all nodes/chunks summed before peak. */
+public final class BodyIoWindowMath {
+ public final long start,end;
+ private final Map<Long,Long> edgeBuckets=new TreeMap<>(),originBuckets=new TreeMap<>();
+ private long edge,origin,requests,hits,hitBytes;
+ public BodyIoWindowMath(long start,long end){if(start<0||end<=start)throw new IllegalArgumentException("BODY_IO_WINDOW");this.start=start;this.end=end;}
+ public void body(long utcMs,String direction,long acceptedBytes,boolean mainHit){if(acceptedBytes<1)throw new IllegalArgumentException("BODY_IO_POSITIVE_BYTES_REQUIRED");if(utcMs<start||utcMs>=end)return;long bucket=Math.floorDiv(utcMs,1000L);if("edge".equals(direction)){edge=Math.addExact(edge,acceptedBytes);edgeBuckets.put(bucket,Math.addExact(edgeBuckets.getOrDefault(bucket,0L),acceptedBytes));if(mainHit)hitBytes=Math.addExact(hitBytes,acceptedBytes);}else if("origin".equals(direction)){origin=Math.addExact(origin,acceptedBytes);originBuckets.put(bucket,Math.addExact(originBuckets.getOrDefault(bucket,0L),acceptedBytes));}else if(!"cache-peer".equals(direction))throw new IllegalArgumentException("BODY_IO_DIRECTION");}
+ /** Count original cached Nginx log observation once; TLS-ref journal completion cannot move this hour. */
+ public void terminal(long originalLogUtcMs,boolean mainHit){if(originalLogUtcMs>=start&&originalLogUtcMs<end){requests=Math.addExact(requests,1);if(mainHit)hits=Math.addExact(hits,1);}}
+ /** Raw second-byte buckets are composable. Maxima of independently queried chunks are not. */
+ public void merge(BodyIoWindowMath part){if(part.start<start||part.end>end)throw new IllegalArgumentException("BODY_IO_CHUNK_OUTSIDE_WINDOW");edge=Math.addExact(edge,part.edge);origin=Math.addExact(origin,part.origin);requests=Math.addExact(requests,part.requests);hits=Math.addExact(hits,part.hits);hitBytes=Math.addExact(hitBytes,part.hitBytes);for(Map.Entry<Long,Long> e:part.edgeBuckets.entrySet())edgeBuckets.put(e.getKey(),Math.addExact(edgeBuckets.getOrDefault(e.getKey(),0L),e.getValue()));for(Map.Entry<Long,Long> e:part.originBuckets.entrySet())originBuckets.put(e.getKey(),Math.addExact(originBuckets.getOrDefault(e.getKey(),0L),e.getValue()));}
+ public Map<String,Long> metrics(){Map<String,Long> m=new LinkedHashMap<>();m.put("edge.bytes",edge);m.put("origin.bytes",origin);m.put("requests",requests);m.put("edge.bandwidth",peak(edgeBuckets));m.put("origin.bandwidth",peak(originBuckets));m.put("hit.bytes",hitBytes);m.put("hits",hits);return Collections.unmodifiableMap(m);}
+ private static long peak(Map<Long,Long> buckets){long max=0;for(long bytes:buckets.values())max=Math.max(max,Math.multiplyExact(bytes,8L));return max;}
+ /** Closed uncertainty interval; outside-to-inside candidates cannot disappear at either API edge. */
+ public void requireIntervalUnambiguous(long low,long high){if(low>high)throw new IllegalArgumentException("BODY_IO_CLOCK_INTERVAL");long a=Math.multiplyExact(start,1000000L),b=Math.multiplyExact(end,1000000L);boolean inside=low>=a&&high<b,outside=high<a||low>=b;if(!inside&&!outside)throw new IllegalStateException("BODY_IO_CLOCK_BOUNDARY_AMBIGUOUS");}
+ /** Cached original log time has its own attribution; calibration uncertainty must still not cross a query endpoint. */
+ public void requireWindowUnambiguous(long utcNs,long uncertaintyNs){if(utcNs<0||uncertaintyNs<0)throw new IllegalArgumentException("BODY_IO_CLOCK_BOUND");long low=Math.subtractExact(utcNs,uncertaintyNs),high=Math.addExact(utcNs,uncertaintyNs),a=Math.multiplyExact(start,1000000L),b=Math.multiplyExact(end,1000000L);if(low<a&&high>=a||low<b&&high>=b)throw new IllegalStateException("BODY_IO_CLOCK_BOUNDARY_AMBIGUOUS");}
+ /** Inclusive uncertainty bounds may not straddle an API edge or fixed UTC second boundary. */
+ public void requireUnambiguous(long utcNs,long uncertaintyNs){if(utcNs<0||uncertaintyNs<0)throw new IllegalArgumentException("BODY_IO_CLOCK_BOUND");long low=Math.subtractExact(utcNs,uncertaintyNs),high=Math.addExact(utcNs,uncertaintyNs),a=Math.multiplyExact(start,1000000L),b=Math.multiplyExact(end,1000000L);if(low<a&&high>=a||low<b&&high>=b)throw new IllegalStateException("BODY_IO_CLOCK_BOUNDARY_AMBIGUOUS");if(high>=a&&low<b&&Math.floorDiv(low,1000000000L)!=Math.floorDiv(high,1000000000L))throw new IllegalStateException("BODY_IO_CLOCK_SECOND_AMBIGUOUS");}
+}

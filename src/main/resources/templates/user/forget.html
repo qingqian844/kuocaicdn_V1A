@@ -253,8 +253,7 @@
                         <!-- Form -->
                         <div class="mb-4">
                             <label class="form-label" for="userAccount">账户</label>
-                            <input type="text" class="form-control form-control-lg" id="userAccount" tabindex="1"
-                                   maxlength="30"
+                            <input type="text" class="form-control form-control-lg" id="userAccount" autocomplete="username" tabindex="1"
                                    placeholder="请输入手机号/邮箱" required>
                         </div>
                         <!-- End Form -->
@@ -322,11 +321,11 @@
 <script th:src="@{dashboard/assets/js/theme.min.js}"></script>
 
 <script th:src="@{common/layer/layer.js}"></script>
-<script th:src="@{common/util/reg.js}"></script>
+<script th:src="@{common/util/reg.js(v='53d9f98718d4db9d')}"></script>
 <script th:src="@{common/custom.js}"></script>
-<script th:src="@{common/custom_ceo.js(v='20260719-logout-fix')}"></script>
+<script th:src="@{common/custom_ceo.js(v='5d20baa3a39e2b21')}"></script>
 <script th:src="@{common/custom_cmo.js}"></script>
-<script th:src="@{common/custom_cto.js(v='20260624-free-package2')}"></script>
+<script th:src="@{common/custom_cto.js(v='0caf60a92d77e52c')}"></script>
 <script th:src="@{common/gt4.js}"></script>
 
 
@@ -374,6 +373,10 @@
 
         async function sendCode() {
             const account = accountInput.value.trim()
+            if (account.length > 255) {
+                layerWarn('账号不能超过 255 个字符，请检查完整地址')
+                return
+            }
             const result = gtn && gtn.getValidate()
             if (!account) {
                 layerWarn('账户不可为空')
@@ -415,6 +418,10 @@
 
         async function submitReset() {
             const userAccount = accountInput.value.trim()
+            if (userAccount.length > 255) {
+                layerWarn('账号不能超过 255 个字符，请检查完整地址')
+                return
+            }
             const code = doc.getElementById('resetCode').value.trim()
             const newPassword = doc.getElementById('newPassword').value
             const confirmPassword = doc.getElementById('confirmPassword').value

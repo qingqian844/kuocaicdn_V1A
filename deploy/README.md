@@ -1,5 +1,9 @@
 # KuocaiCDN 一键部署
 
+[K3.0.0 下载与 SHA-256 校验](https://github.com/qingqian844/kuocaicdn_V1A/releases/tag/K3.0.0) · [自建节点 SSH 信任表迁移](ssh-trust.md)
+
+将 `KuocaiCDN-K3.0.0.jar` 与 `SHA256SUMS` 保存到同一目录，执行 `sha256sum -c SHA256SUMS`。请在校验通过后安装或升级。已有站点请使用升级脚本，勿重新导入空库。
+
 ## 安装要求
 
 - x86_64 服务器，支持 Ubuntu、Debian、CentOS、Rocky Linux、AlmaLinux。
@@ -15,7 +19,7 @@
 将整个 `deploy/` 目录上传到服务器，并把最新开源版 JAR 放入：
 
 ```text
-deploy/packages/KuocaiCDN-K2.2.1.0.jar
+deploy/packages/KuocaiCDN-K3.0.0.jar
 ```
 
 JAR 文件名不限。不需要手动创建 `env/app.env`，安装器会自动生成。

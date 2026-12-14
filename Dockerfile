@@ -19,7 +19,7 @@ FROM alibabadragonwell/dragonwell:8-alinux AS runner
 
 RUN mkdir -p /app
 
-COPY --from=builder /app/target/KuocaiCDN-0.0.1-SNAPSHOT.jar /app/kuocaicdn.jar
+COPY --from=builder /app/target/KuocaiCDN-*.jar /app/kuocaicdn.jar
 
 # RUN apk add --no-cache tzdata
 

@@ -53,16 +53,12 @@ public class AliyunDomainServiceImpl extends BaseService<CdnDomain> implements I
 
     private final RabbitTemplate rabbitTemplate;
 
-    private final Client aliyunCdnClient;
-
     private final Executor executorService;
 
     AliyunDomainServiceImpl(MongoTemplate mongoTemplate, RabbitTemplate rabbitTemplate,
-                            @Qualifier("aliyunCdnClient") Client aliyunCdnClient,
                             @Qualifier("cdnDomainExecutor") Executor executorService) {
         this.mongoTemplate = mongoTemplate;
         this.rabbitTemplate = rabbitTemplate;
-        this.aliyunCdnClient = aliyunCdnClient;
         this.executorService = executorService;
     }
 

@@ -13,6 +13,8 @@
         window.kuocaiAdminPath = /*[[${websiteBaseConfig != null and !#strings.isEmpty(websiteBaseConfig.adminPath) ? websiteBaseConfig.adminPath : 'kuocaiadmin'}]]*/ 'kuocaiadmin';
         window.kuocaiLoginRole = /*[[${loginUserRoleCode}]]*/ '';
     </script>
+    <script defer src="/common/plugin-platform.js"></script>
+    <link rel="stylesheet" href="/common/plugin-platform.css">
     <div class="navbar-nav-wrap">
 
         <!-- Logo -->
@@ -473,15 +475,15 @@
                         </a>
 
                         <div class="dropdown-menu dropdown-menu-end navbar-dropdown-menu navbar-dropdown-menu-borderless navbar-dropdown-account"
-                             aria-labelledby="accountNavbarDropdown" style="width: 16rem;">
+                             aria-labelledby="accountNavbarDropdown" style="width: 20rem; max-width: calc(100vw - 2rem);">
                             <div class="dropdown-item-text">
                                 <div class="d-flex align-items-center">
-                                    <div class="avatar avatar-sm avatar-circle">
+                                    <div class="avatar avatar-sm avatar-circle flex-shrink-0">
                                         <img class="avatar-img" th:src="${session.loginUser != null and !#strings.isEmpty(session.loginUser.img)} ? ${session.loginUser.img} : @{/common/default-avatar.png}"
                                              onerror="this.onerror=null;this.src='/common/default-avatar.png';"
                                              alt="Image Description" id="loginUserImg">
                                     </div>
-                                    <div class="flex-grow-1 ms-3">
+                                    <div class="flex-grow-1 ms-3" style="min-width: 0; white-space: normal; overflow-wrap: anywhere;">
                                         <h5 class="mb-0" id="loginUserName">[[${session.loginUser.userName}]]</h5>
                                         <p class="card-text text-body">[[${session.loginUser.email}]]</p>
                                     </div>
@@ -754,6 +756,8 @@
                                href="self-hosted-port-forward">端口转发</a>
                             <a th:class="${curPage == 'menu' ? 'nav-link active':'nav-link'} "
                                href="menu">菜单配置</a>
+                            <a class="nav-link" href="/plugin-platform/v1/admin/ui">插件与主题市场</a>
+                            <div data-kuocai-slot="admin.navigation"></div>
                             <!--                            <a th:class="${curPage == 'wechat-code-config' ? 'nav-link active':'nav-link'} "-->
                             <!--                               href="wechat-code-config">微信扫码</a>-->
                             <!--                            <a th:class="${curPage == 'api-config' ? 'nav-link active':'nav-link'} "-->
@@ -808,6 +812,7 @@
             <!-- Content -->
             <div th:if="${session.loginUserRoleCode == 'user'}" class="navbar-vertical-content">
                 <div id="navbarVerticalMenu" class="nav nav-pills nav-vertical card-navbar-nav">
+                    <div data-kuocai-slot="user.navigation" class="nav-item"></div>
                     <!-- 折叠 -->
                     <div class="nav-item">
                         <a th:class="${curPage == 'dashboard' ? 'nav-link active':'nav-link'}" href="dashboard"

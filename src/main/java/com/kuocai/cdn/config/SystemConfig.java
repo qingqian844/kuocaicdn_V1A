@@ -12,119 +12,119 @@ public class SystemConfig {
     /**
      * 网站基本配置
      */
-    public static WebsiteBaseConfigVo websiteBaseConfig;
+    public static volatile WebsiteBaseConfigVo websiteBaseConfig;
 
     /**
      * 网站权限配置
      */
-    public static WebsitePermissionConfigVo websitePermissionConfig;
+    public static volatile WebsitePermissionConfigVo websitePermissionConfig;
 
     /**
      * 网站用户协议
      */
-    public static WebsiteAgreementConfigVo websiteAgreementConfig;
+    public static volatile WebsiteAgreementConfigVo websiteAgreementConfig;
 
     /**
      * DNS configuration for system CNAME records.
      */
-    public static DnsConfigVo dnsConfig;
+    public static volatile DnsConfigVo dnsConfig;
 
     /**
      * Home page custom frontend code.
      */
-    public static WebsiteHomeCodeConfigVo websiteHomeCodeConfig;
+    public static volatile WebsiteHomeCodeConfigVo websiteHomeCodeConfig;
 
     /**
      * Footer custom frontend code.
      */
-    public static WebsiteFooterCodeConfigVo websiteFooterCodeConfig;
+    public static volatile WebsiteFooterCodeConfigVo websiteFooterCodeConfig;
 
     /**
      * SEO config.
      */
-    public static WebsiteSeoConfigVo websiteSeoConfig;
+    public static volatile WebsiteSeoConfigVo websiteSeoConfig;
 
     /**
      * 微信扫码登录配置
      */
-    public static WeChatCodeConfigVo weChatCodeConfig;
+    public static volatile WeChatCodeConfigVo weChatCodeConfig;
 
     /**
      * 支付宝认证配置
      */
-    public static AlipayAuthenticationConfigVo alipayAuthenticationConfig;
+    public static volatile AlipayAuthenticationConfigVo alipayAuthenticationConfig;
 
     /**
      * 邮箱模板配置
      */
-    public static EmailTemplateVo emailTemplateConfig;
+    public static volatile EmailTemplateVo emailTemplateConfig;
 
     /**
      * 邮箱服务配置
      */
-    public static EmailConfigVo emailConfig;
+    public static volatile EmailConfigVo emailConfig;
 
     /**
      * 短信模板配置
      */
-    public static SmsTemplateVo smsTemplateConfig;
+    public static volatile SmsTemplateVo smsTemplateConfig;
 
     /**
      * 短信服务配置
      */
-    public static SmsConfigVo smsConfig;
+    public static volatile SmsConfigVo smsConfig;
 
     /**
      * 华为API 配置
      */
-    public static HuaWeiCloudApiConfigVo huaWeiCloudApiConfig;
+    public static volatile HuaWeiCloudApiConfigVo huaWeiCloudApiConfig;
 
     /**
      * 火山API 配置
      */
-    public static VolcanicCloudApiConfigVo volcanicCloudApiConfig;
+    public static volatile VolcanicCloudApiConfigVo volcanicCloudApiConfig;
 
     /**
      * 白山API 配置
      */
-    public static WhiteMountainCloudApiConfigVo whiteMountainCloudApiConfigVo;
+    public static volatile WhiteMountainCloudApiConfigVo whiteMountainCloudApiConfigVo;
 
     /**
      * 腾讯云API 配置
      */
-    public static TencentCloudApiConfigVo tencentCloudApiConfigVo;
+    public static volatile TencentCloudApiConfigVo tencentCloudApiConfigVo;
 
-    public static TencentEdgeOneApiConfigVo tencentEdgeOneApiConfigVo;
+    public static volatile TencentEdgeOneApiConfigVo tencentEdgeOneApiConfigVo;
 
     /**
      * CDNetworks API 配置
      */
-    public static CDNetworksApiConfigVo cdnetworksApiConfigVo;
+    public static volatile CDNetworksApiConfigVo cdnetworksApiConfigVo;
 
     /**
      * 阿里云CDN配置
      */
-    public static AliyunCdnConfigVo aliyunCdnConfig;
+    public static volatile AliyunCdnConfigVo aliyunCdnConfig;
 
     /**
      * 网宿CDN配置
      */
-    public static WangsuCdnConfigVo wangsuCdnConfig;
+    public static volatile WangsuCdnConfigVo wangsuCdnConfig;
 
     /**
      * 百度CDN配置
      */
-    public static BaiduCdnConfigVo baiduCdnConfig;
+    public static volatile BaiduCdnConfigVo baiduCdnConfig;
 
     /**
      * 融合CDN配置
      */
-    public static MergeCdnApiConfigVo mergeCdnApiConfig;
+    public static volatile MergeCdnApiConfigVo mergeCdnApiConfig;
 
     /**
      * 金山云CDN配置
      */
-    public static KingsoftCdnConfigVo kingsoftCdnConfig;
+    public static volatile KingsoftCdnConfigVo kingsoftCdnConfig;
 
 }
 

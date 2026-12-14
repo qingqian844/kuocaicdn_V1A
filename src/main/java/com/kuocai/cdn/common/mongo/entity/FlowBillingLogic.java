@@ -22,6 +22,8 @@ public class FlowBillingLogic {
 
     @Id
     private String id;
+    /** Original-owner execution receipt; not a source-finality or payment ACK. */
+    private String nativeReceiptId;
     private Long userId;
     private String domains;
     private Long summary;

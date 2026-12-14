@@ -312,7 +312,7 @@
                                         <label for="email" class="col-sm-3 col-form-label form-label">邮箱地址</label>
 
                                         <div class="col-sm-9">
-                                            <input type="email" class="form-control" id="email" maxlength="30"
+                                            <input type="email" class="form-control" id="email" autocomplete="off"
                                                    placeholder="请输入邮箱地址" th:value="${consumer.email}">
                                         </div>
                                     </div>
@@ -335,8 +335,10 @@
                                                class="col-sm-3 col-form-label form-label">登录密码</label>
 
                                         <div class="col-sm-9">
-                                            <input type="password" class="form-control" id="password" maxlength="16"
+                                            <input type="password" class="form-control" id="password" autocomplete="new-password" aria-describedby="passwordHint passwordError"
                                                    placeholder="留空则不修改密码">
+                                            <div class="form-text" id="passwordHint">留空则保留原密码。请输入 8 至 16 位字母、数字或常用符号。</div>
+                                            <div id="passwordError" class="invalid-feedback" role="alert"></div>
                                         </div>
                                     </div>
                                     <!-- End Form -->
@@ -545,11 +547,11 @@
 
 
 <script th:src="@{common/layer/layer.js}"></script>
-<script th:src="@{common/util/reg.js}"></script>
+<script th:src="@{common/util/reg.js(v='53d9f98718d4db9d')}"></script>
 <script th:src="@{common/custom.js}"></script>
-<script th:src="@{common/custom_ceo.js(v='20260719-logout-fix')}"></script>
+<script th:src="@{common/custom_ceo.js(v='5d20baa3a39e2b21')}"></script>
 <script th:src="@{common/custom_cmo.js}"></script>
-<script th:src="@{common/custom_cto.js(v='20260624-free-package2')}"></script>
+<script th:src="@{common/custom_cto.js(v='0caf60a92d77e52c')}"></script>
 
 
 <!-- JS Plugins Init. -->
@@ -580,6 +582,29 @@
 
             // INITIALIZATION OF STEP FORM
             // =======================================================
+            // Validate the complete input, including a pasted password, before moving away.
+            const passwordInput = document.getElementById('password');
+            const passwordError = document.getElementById('passwordError');
+            const checkPasswordInput = (advance) => {
+                const value = passwordInput.value;
+                const skip = !value && (true || !advance);
+                const valid = skip || userPasswordReg(value);
+                passwordInput.classList.toggle('is-invalid', !valid);
+                passwordInput.setAttribute('aria-invalid', String(!valid));
+                const message = valid ? '' : (value.length > 16 ? '密码超过 16 位，请修改后再继续。' : '请检查密码长度和字符。');
+                if (passwordError.textContent !== message) passwordError.textContent = message;
+                return valid;
+            };
+            passwordInput.addEventListener('input', () => checkPasswordInput(false));
+            document.querySelector('.js-step-form').addEventListener('click', (event) => {
+                const next = event.target.closest('[data-hs-step-form-next-options]');
+                if (!next || !next.getAttribute('data-hs-step-form-next-options').includes('#addUserStepBillingAddress')) return;
+                if (!checkPasswordInput(true)) {
+                    event.preventDefault();
+                    event.stopImmediatePropagation();
+                    passwordInput.focus();
+                }
+            }, true);
             new HSStepForm('.js-step-form', {
                 finish: async () => {
                     const fileObj = $('#avatarUploader')[0].files[0];
@@ -603,7 +628,7 @@
                     }
                     if (password) {
                         if (!userPasswordReg(password)) {
-                            layerWarn("密码格式不正确")
+                            layerWarn("密码应为 8 至 16 位字母、数字或常用符号")
                             return 0;
                         }
                         type = "2"
@@ -611,7 +636,7 @@
 
                     if (email) {
                         if (!emailReg(email)) {
-                            layerWarn("邮箱格式不正确")
+                            layerWarn(email.length > 255 ? "邮箱不能超过 255 个字符，请检查完整地址" : "邮箱格式不正确")
                             return 0;
                         }
                     }

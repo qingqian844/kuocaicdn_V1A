@@ -3,6 +3,7 @@ package com.kuocai.cdn.service.domain.operation;
 import cn.hutool.core.util.RandomUtil;
 import com.baidubce.BceServiceException;
 import com.baidubce.services.cdn.CdnClient;
+import com.kuocai.cdn.api.baidu.cdn.BaiduCdnClientFactory;
 import com.baidubce.services.cdn.model.*;
 import com.baidubce.services.cdn.model.certificate.Cert;
 import com.baidubce.services.cdn.model.certificate.GetDomainCertResponse;
@@ -54,17 +55,13 @@ import java.util.HashMap;
 @Service
 public class BaiduDomainServiceImpl extends BaseService<CdnDomain> implements ICdnPlatformService, ICdnDomainVerifyService {
 
-    private final CdnClient baiduCdnClient;
-
     private final Pattern peerPattern;
 
     private final Pattern peerDomainPattern;
 
     private final Executor executorService;
 
-    BaiduDomainServiceImpl(@Qualifier("baiduCdnClient") CdnClient baiduCdnClient,
-                           @Qualifier("cdnDomainExecutor") Executor executorService) {
-        this.baiduCdnClient = baiduCdnClient;
+    BaiduDomainServiceImpl(@Qualifier("cdnDomainExecutor") Executor executorService) {
         this.executorService = executorService;
         this.peerPattern = Pattern.compile("(https?)://(\\[?([0-9a-fA-F:.]+)]?|[a-zA-Z0-9.-]+):(\\d+)");
         this.peerDomainPattern = Pattern.compile("([\\w-]+\\.)+[a-z]+");
@@ -86,8 +83,10 @@ public class BaiduDomainServiceImpl extends BaseService<CdnDomain> implements IC
         return current instanceof Exception ? (Exception) current : error;
     }
 
-    private CdnClient getClient() {
-        return baiduCdnClient;
+    private CdnClient getClient() throws BusinessException {
+        CdnClient active = BaiduCdnClientFactory.getClient();
+        if (active == null) throw new BusinessException("百度云 CDN 尚未配置，请先在后台保存配置");
+        return active;
     }
 
     private String getForm(String businessType) {

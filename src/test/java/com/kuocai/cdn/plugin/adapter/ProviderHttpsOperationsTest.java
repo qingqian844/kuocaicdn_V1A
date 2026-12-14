@@ -1,0 +1,27 @@
+package com.kuocai.cdn.plugin.adapter;
+import com.alibaba.fastjson.*;
+import com.kuocai.cdn.api.huawei.cdn.dto.*;
+import org.junit.jupiter.api.Test;
+import java.security.*;
+import java.security.cert.X509Certificate;
+import java.math.BigInteger;
+import java.util.*;
+import java.io.StringWriter;
+import static org.junit.jupiter.api.Assertions.*;
+
+class ProviderHttpsOperationsTest {
+    static byte[] concat(byte[]... values){java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();for(byte[] value:values)bytes.write(value,0,value.length);return bytes.toByteArray();}
+    static byte[] der(int tag,byte[] content){java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();bytes.write(tag);int length=content.length;if(length<128)bytes.write(length);else{int size=0;for(int n=length;n>0;n>>=8)size++;bytes.write(128|size);for(int shift=(size-1)*8;shift>=0;shift-=8)bytes.write(length>>shift&255);}bytes.write(content,0,content.length);return bytes.toByteArray();}
+    static String pemBytes(String label,byte[] bytes){return "-----BEGIN "+label+"-----\n"+Base64.getMimeEncoder(64,new byte[]{10}).encodeToString(bytes)+"\n-----END "+label+"-----\n";}
+    static JSONObject certificate(String domain,boolean expired)throws Exception{
+        KeyPairGenerator generator=KeyPairGenerator.getInstance("RSA");generator.initialize(2048);KeyPair key=generator.generateKeyPair();long now=System.currentTimeMillis();
+        byte[] algorithm=der(48,concat(der(6,new byte[]{42,(byte)134,72,(byte)134,(byte)247,13,1,1,11}),der(5,new byte[0]))),name=der(48,der(49,der(48,concat(der(6,new byte[]{85,4,3}),der(12,domain.getBytes(java.nio.charset.StandardCharsets.US_ASCII))))));
+        java.text.SimpleDateFormat format=new java.text.SimpleDateFormat("yyyyMMddHHmmss'Z'");format.setTimeZone(TimeZone.getTimeZone("UTC"));byte[] validity=der(48,concat(der(24,format.format(new Date(now-86400000)).getBytes(java.nio.charset.StandardCharsets.US_ASCII)),der(24,format.format(new Date(expired?now-10000:now+86400000)).getBytes(java.nio.charset.StandardCharsets.US_ASCII))));
+        byte[] san=der(163,der(48,der(48,concat(der(6,new byte[]{85,29,17}),der(4,der(48,der(130,domain.getBytes(java.nio.charset.StandardCharsets.US_ASCII))))))));
+        byte[] tbs=der(48,concat(der(160,der(2,new byte[]{2})),der(2,BigInteger.valueOf(now).toByteArray()),algorithm,name,validity,name,key.getPublic().getEncoded(),san));Signature signer=Signature.getInstance("SHA256withRSA");signer.initSign(key.getPrivate());signer.update(tbs);byte[] encoded=der(48,concat(tbs,algorithm,der(3,concat(new byte[]{0},signer.sign()))));
+        X509Certificate cert=(X509Certificate)java.security.cert.CertificateFactory.getInstance("X.509").generateCertificate(new java.io.ByteArrayInputStream(encoded));cert.verify(key.getPublic());JSONObject result=new JSONObject();result.put("name","ephemeral-test");result.put("certificate",pemBytes("CERTIFICATE",cert.getEncoded()));result.put("privateKey",pemBytes("PRIVATE KEY",key.getPrivate().getEncoded()));result.put("source",0);return result;
+    }
+    @Test void safeProjectionHasNoPemAndRedirectCannotCarryUnrelatedHttps(){ProviderHttpsRequest request=new ProviderHttpsRequest();request.setCertificateRef("cert:"+String.join("",Collections.nCopies(32,"a")));request.setHttps(HttpPutBodyDTO.builder().https_status("on").certificate_value("CANARY_PEM").private_key("CANARY_PRIVATE").tls_version("TLSv1.2,TLSv1.3").build());JSONObject safe=ProviderHttpsRequest.safeParams("httpsConfiguration",request,null);assertFalse(JSON.toJSONString(safe).contains("CANARY"));assertEquals(2,safe.getJSONArray("tlsVersions").size());request.setForceRedirect(ForceRedirectConfigDTO.builder().status("on").type("https").build());JSONObject redirect=ProviderHttpsRequest.safeParams("forcedToJump",request,null);assertEquals(Integer.valueOf(302),redirect.getInteger("redirectCode"));assertEquals(3,redirect.size());assertFalse(redirect.containsKey("https"));}
+    @Test void missingRefInvalidTlsAndWrongRedirectFailClosed(){ProviderHttpsRequest request=new ProviderHttpsRequest();request.setHttps(HttpPutBodyDTO.builder().https_status("on").build());assertThrows(IllegalArgumentException.class,()->ProviderHttpsRequest.safeParams("httpsConfiguration",request,null));request.getHttps().setHttps_status("off");assertEquals("off",ProviderHttpsRequest.safeParams("httpsConfiguration",request,null).getString("httpsStatus"));request.getHttps().setTls_version("TLSv1.0,TLSv1.3");assertThrows(IllegalArgumentException.class,()->ProviderHttpsRequest.safeParams("httpsConfigurationOther",request,null));request.setForceRedirect(ForceRedirectConfigDTO.builder().status("on").type("https").build());assertThrows(IllegalArgumentException.class,()->ProviderHttpsRequest.safeParams("forcedToJump",request,"307"));}
+    @Test void ephemeralRealCertificateMatchesDomainKeyAndExpiry()throws Exception{JSONObject valid=certificate("cdn.customer.com",false);ProviderCertificateOwner.validateMaterial(valid,"cdn.customer.com");assertThrows(IllegalArgumentException.class,()->ProviderCertificateOwner.validateMaterial(valid,"other.customer.com"));JSONObject wrong=new JSONObject(valid);wrong.put("privateKey",certificate("cdn.customer.com",false).getString("privateKey"));assertThrows(IllegalArgumentException.class,()->ProviderCertificateOwner.validateMaterial(wrong,"cdn.customer.com"));JSONObject expired=certificate("cdn.customer.com",true);assertThrows(IllegalArgumentException.class,()->ProviderCertificateOwner.validateMaterial(expired,"cdn.customer.com"));}
+}

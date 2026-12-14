@@ -47,7 +47,7 @@ public class AlipayAuthenticationRedirect extends BaseController {
         String userJson = JedisUtil.getStr("alipay-authentication:" + verifyId);
         if (Assert.isEmpty(userJson)) {
             // 认证超时
-            log.error("实名认证超时，Redis中未查询到认证数据，当前登录用户：[{}]，authCode：[{}]，verifyId：[{}]", loginUserId, authCode, verifyId);
+            log.warn("认证回调已超时");
             map.put("msg", "实名认证超时，请在系统中重试");
             return "error/fail";
         }
@@ -59,12 +59,12 @@ public class AlipayAuthenticationRedirect extends BaseController {
         try {
             certificationResult = authenticationService.doCertification(authCode, verifyId);
         } catch (BusinessException e) {
-            log.error("支付宝认证回调失败，当前登录用户：[{}]，错误信息：{}", loginUserId, e.getMessage());
+            log.warn("认证回调处理失败");
             map.put("msg", "系统错误");
             return "error/fail";
         }
         if (Assert.isEmpty(certificationResult) || !certificationResult) {
-            log.error("支付宝认证未通过，当前登录用户：[{}]", loginUserId);
+            log.warn("认证未通过");
             map.put("msg", "认证未通过");
             return "error/fail";
         }

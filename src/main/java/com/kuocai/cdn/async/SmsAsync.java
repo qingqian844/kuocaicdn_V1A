@@ -46,7 +46,7 @@ public class SmsAsync {
         String key = userId + ":" + email;
         String cacheCode = JedisUtil.getStr(key);
         String emailCode = emailClient.sendEmailCode(serverConfig, templateConfig, email, cacheCode);
-        log.info("成功发送验证码[{}]至邮箱[{}]，登录用户ID[{}]", emailCode, email, userId);
+        log.info("邮件验证码发送成功");
         JedisUtil.setStr(key, emailCode, 5 * 60);
     }
 
@@ -88,7 +88,7 @@ public class SmsAsync {
         String key = userId + ":" + phone;
         String cacheCode = JedisUtil.getStr(key);
         String emailCode = smsClient.sendCode(smsConfig, smsTemplateConfig, phone, cacheCode);
-        log.info("成功发送验证码[{}]至手机[{}]，登录用户ID[{}]", emailCode, phone, userId);
+        log.info("短信验证码发送成功");
         JedisUtil.setStr(key, emailCode, 5 * 60);
         JedisUtil.incr(SMS_LIMIT_KEY);
     }
@@ -110,7 +110,7 @@ public class SmsAsync {
         String key = "register:" + phone;
         String cacheCode = JedisUtil.getStr(key);
         String emailCode = smsClient.sendCode(smsConfig, smsTemplateConfig, phone, cacheCode);
-        log.info("成功发送验证码[{}]至手机[{}]", emailCode, phone);
+        log.info("短信验证码发送成功");
         JedisUtil.setStr(key, emailCode, 5 * 60);
         JedisUtil.incr(SMS_LIMIT_KEY);
     }
@@ -124,7 +124,7 @@ public class SmsAsync {
         String key = "register:" + email;
         String cacheCode = JedisUtil.getStr(key);
         String emailCode = emailClient.sendEmailCode(serverConfig, templateConfig, email, cacheCode);
-        log.info("成功发送验证码[{}]至电子邮箱[{}]", emailCode, email);
+        log.info("邮件验证码发送成功");
         JedisUtil.setStr(key, emailCode, 5 * 60);
     }
 
@@ -135,7 +135,7 @@ public class SmsAsync {
         if (Assert.isEmpty(code)) {
             code = RandomUtil.randomNumbers(4);
         }
-        String content = templateConfig.getForgetPasswordTemplateContent();
+        String content = templateConfig == null ? null : templateConfig.getForgetPasswordTemplateContent();
         if (Assert.isEmpty(content)) {
             content = "您的密码重置验证码为：%s，%s分钟内有效。";
         }
@@ -159,7 +159,7 @@ public class SmsAsync {
         }
         smsClient.sendSms(
                 smsConfig,
-                smsTemplateConfig.getForgetPasswordTemplateTitle(),
+                smsTemplateConfig == null ? null : smsTemplateConfig.getForgetPasswordTemplateTitle(),
                 phone,
                 code,
                 String.valueOf(SmsClient.smsValidMin)

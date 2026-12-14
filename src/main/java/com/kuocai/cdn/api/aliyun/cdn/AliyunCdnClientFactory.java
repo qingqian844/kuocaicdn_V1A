@@ -17,6 +17,7 @@ public class AliyunCdnClientFactory {
     private static volatile String clientAccessKeyId;
     private static volatile String clientAccessKeySecret;
 
+    @org.springframework.context.annotation.Lazy
     @Bean(name = "aliyunCdnClient")
     @DependsOn("preloadComponent")
     public static Client initClient() throws Exception {
@@ -35,7 +36,7 @@ public class AliyunCdnClientFactory {
         return client;
     }
 
-    public static void applyConfiguration(String accessKeyId, String accessKeySecret) {
+    public static synchronized void applyConfiguration(String accessKeyId, String accessKeySecret) {
         AliyunCdn.AccessKeyId = normalize(accessKeyId);
         AliyunCdn.AccessKeySecret = normalize(accessKeySecret);
         resetClient();
@@ -51,7 +52,6 @@ public class AliyunCdnClientFactory {
 
     public static Client createClient() throws Exception {
         if (Assert.isEmpty(AliyunCdn.AccessKeyId) || Assert.isEmpty(AliyunCdn.AccessKeySecret)) {
-            log.error("==========> init aliyun cdn client failed: AccessKeyId or AccessKeySecret is empty <==========");
             return null;
         }
         Config config = new Config();

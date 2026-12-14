@@ -176,9 +176,28 @@
             return (usePound ? "#" : "") + (g | (b << 8) | (r << 16)).toString(16)
         }
     </script>
+    <style>
+        .navbar-brand img { max-height: 2rem; object-fit: contain; object-position: left center; }
+        .navbar-brand .dashboard-brand-text { vertical-align: middle; font-size: 1rem; font-weight: 600; }
+    </style>
 </head>
 
-<body class="has-navbar-vertical-aside navbar-vertical-aside-show-xl   footer-offset">
+<body class="has-navbar-vertical-aside navbar-vertical-aside-show-xl   footer-offset"
+      th:attr="data-site-name=${openAgent ? agentConfig.websiteName : websiteBaseConfig.websiteName}">
+<script>
+    // Keep unavailable site artwork from obscuring the first row on narrow screens.
+    document.addEventListener('error', function (event) {
+        const image = event.target;
+        if (!(image instanceof HTMLImageElement) ||
+            !image.matches('#header .navbar-brand img, #aside .navbar-brand img')) return;
+        const name = (document.body.dataset.siteName || '').trim() || '控制台';
+        const label = document.createElement('span');
+        label.className = image.className + ' dashboard-brand-text text-truncate';
+        label.dataset.hsThemeAppearance = image.dataset.hsThemeAppearance;
+        label.textContent = image.classList.contains('navbar-brand-logo-mini') ? Array.from(name)[0] : name;
+        image.replaceWith(label);
+    }, true);
+</script>
 
 <script th:src="@{dashboard/assets/js/hs.theme-appearance.js}"></script>
 
@@ -198,19 +217,23 @@
 <main id="content" role="main" class="main">
     <!-- Content -->
     <div class="content container-fluid">
+        <div id="kc-plugin-workspace" data-kuocai-slot="user.dashboard.widget" aria-label="我的扩展工作台"></div>
         <!-- Page Header -->
         <div class="page-header" style="padding-bottom: 5px;margin-bottom: 10px">
             <div class="row align-items-center">
                 <div class="col-sm mb-2 mb-sm-0">
                     <h1 class="page-header-title">服务概览 <i class="bi-speedometer nav-icon"></i></h1>
                 </div>
+                <div class="col-sm-auto" th:if="${loginDevice == null}">
+                    <small class="text-muted">暂无登录设备记录</small>
+                </div>
                 <!-- End Col -->
             </div>
         </div>
         <!-- End Page Header -->
 
-        <div class="row">
-            <div class="col-sm-8">
+        <div class="row" th:with="hasSiteIntro=${websiteBaseConfig != null and websiteBaseConfig.websiteAnnouncement != null and !#strings.isEmpty(#strings.trim(websiteBaseConfig.websiteAnnouncement))}">
+            <div id="dashboardOverview" th:class="${hasSiteIntro or announcement != null ? 'col-sm-8' : 'col-12'}">
                 <div class="col-sm-12" th:if="${session.loginUser.status == 'register_not_certified'}">
                     <div class="alert alert-soft-danger" role="alert">
                         <i class="bi bi-exclamation-diamond"></i> 根据相关法规和政策要求，必须完成账号实名认证才能使用相关功能。<br/>
@@ -276,8 +299,13 @@
                 </div>
 
                 <div class="col-sm-12">
+                    <div id="dashboardNoDomains" class="card card-body mb-3" th:unless="${countStatistics.get('domainCount') gt 0}">
+                        <h2 class="h4 mb-2">流量趋势</h2>
+                        <p class="text-muted mb-3">接入加速域名后，可在这里查看流量和峰值带宽。</p>
+                        <div><a class="btn btn-outline-primary btn-sm" href="/domain-list">管理域名</a></div>
+                    </div>
                     <!-- Card -->
-                    <div class="card mb-3">
+                    <div th:if="${countStatistics.get('domainCount') gt 0}" class="card mb-3">
                         <!-- Header -->
                         <div class="card-header card-header-content-sm-between">
                             <!-- Nav -->
@@ -509,12 +537,12 @@
                 </div>
 
             </div>
-            <div class="col-sm-4">
+            <div class="col-sm-4" id="dashboardNotices" th:if="${hasSiteIntro or announcement != null}">
 
                 <div class="row">
                     <div class="col-sm-12">
                         <!-- Card -->
-                        <div class="card mb-3">
+                        <div class="card mb-3" id="dashboardSiteIntro" th:if="${hasSiteIntro}">
                             <!-- Header -->
                             <div class="card-header card-header-content-md-between">
                                 <h4 class="card-header-title">
@@ -549,60 +577,6 @@
                         <!-- End Card -->
                     </div>
                 </div>
-
-
-<!--                <div class="row">-->
-<!--                    <div class="col-sm-12">-->
-<!--                        &lt;!&ndash; Card &ndash;&gt;-->
-<!--                        <div class="card mb-3">-->
-<!--                            &lt;!&ndash; Header &ndash;&gt;-->
-<!--                            <div class="card-header card-header-content-md-between">-->
-<!--                                <h4 class="card-header-title">登录信息</h4>-->
-<!--                                <small>最近登录：[[${#dates.format(loginDevice.loginTime, 'yyyy-MM-dd-->
-<!--                                    HH:mm:ss')}]]</small>-->
-<!--                            </div>-->
-<!--                            &lt;!&ndash; End Header &ndash;&gt;-->
-
-<!--                            &lt;!&ndash; Body &ndash;&gt;-->
-<!--                            <div class="card-body">-->
-<!--                                <div class="row">-->
-<!--                                    <div class="col-sm-12">-->
-<!--                                        <ul class="list-unstyled list-py-2 text-dark mt-2">-->
-<!--                                            <li class="pb-0"><span class="card-subtitle">设备信息</span></li>-->
-<!--                                            <li>-->
-<!--                                                <div class="row">-->
-<!--                                                    <div class="col-sm-6">-->
-<!--                                                        <i class="bi bi-hdd dropdown-item-icon"></i> <small>[[${loginDevice.device}]]</small>-->
-<!--                                                    </div>-->
-<!--                                                    <div class="col-sm-6">-->
-<!--                                                        <i class="bi bi-disc dropdown-item-icon"></i> <small>[[${loginDevice.browser}]]</small>-->
-<!--                                                    </div>-->
-<!--                                                </div>-->
-<!--                                            </li>-->
-<!--                                        </ul>-->
-<!--                                    </div>-->
-<!--                                    <div class="col-sm-12">-->
-<!--                                        <ul class="list-unstyled list-py-2 text-dark mt-2">-->
-<!--                                            <li class="pb-0"><span class="card-subtitle">地址信息</span></li>-->
-<!--                                            <li>-->
-<!--                                                <div class="row">-->
-<!--                                                    <div class="col-sm-6">-->
-<!--                                                        <i class="bi-geo-alt dropdown-item-icon"></i> <small>[[${loginDevice.location}]]</small>-->
-<!--                                                    </div>-->
-<!--                                                    <div class="col-sm-6">-->
-<!--                                                        <i class="bi-pin-map dropdown-item-icon"></i> <small>[[${loginDevice.loginIp}]]</small>-->
-<!--                                                    </div>-->
-<!--                                                </div>-->
-<!--                                            </li>-->
-<!--                                        </ul>-->
-<!--                                    </div>-->
-<!--                                </div>-->
-<!--                            </div>-->
-<!--                            &lt;!&ndash; End Body &ndash;&gt;-->
-<!--                        </div>-->
-<!--                        &lt;!&ndash; End Card &ndash;&gt;-->
-<!--                    </div>-->
-<!--                </div>-->
 
             </div>
         </div>
@@ -652,7 +626,7 @@
 <script th:src="@{common/custom_cto.js(v='20260624-free-package2')}"></script>
 
 <!-- JS Plugins Init. -->
-<script>
+<script th:if="${countStatistics.get('domainCount') gt 0}">
     $(document).on('ready', function () {
 
         HSCore.components.HSChartJS.init('.js-chart')
@@ -758,6 +732,8 @@
 
     });
 
+</script>
+<script>
     $.fn.textScroll = function () {
         var p = $(this), c = p.children(), speed = 3000; //值越大速度越小
         var cw = c.width(), pw = p.width();
@@ -871,7 +847,6 @@
     })()
 </script>
 <!-- End Style Switcher JS -->
+<div th:replace="common/common-dashboard::#agent"></div>
 </body>
 </html>
-
-<div th:replace="common/common-dashboard::#agent"></div>

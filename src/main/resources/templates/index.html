@@ -10,10 +10,10 @@
     <link rel="stylesheet" href="front/assets/vendor/hs-mega-menu/dist/hs-mega-menu.min.css">
     <link rel="stylesheet" href="front/assets/css/theme.min.css">
 </head>
-<body>
+<body data-kuocai-public-surface="home">
 <div th:replace="common/common-front::#header"></div>
 
-<main id="content" role="main">
+<main data-kuocai-public-fallback id="content" role="main">
     <div class="bg-primary">
         <div class="container content-space-3 content-space-lg-4 text-center">
             <h1 class="display-4 text-white mb-4" th:text="${websiteBaseConfig.websiteName}">KuocaiCDN</h1>

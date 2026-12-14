@@ -70,6 +70,7 @@ public class ValidatorUtils {
     /**
      * 邮箱正则
      */
+    public static final int MAX_ACCOUNT_LENGTH = 255;
     public static final Pattern EMAIL_PATTERN = Pattern.compile("^\\w+([-+.]\\w+)*@\\w+([-.]\\w+)*\\.\\w+([-.]\\w+)*$");
 
     /**
@@ -139,7 +140,7 @@ public class ValidatorUtils {
      * @return 校验通过返回true，否则返回false
      */
     public static boolean isEmail(String email) {
-        return EMAIL_PATTERN.matcher(email).matches();
+        return email != null && email.length() <= MAX_ACCOUNT_LENGTH && EMAIL_PATTERN.matcher(email).matches();
     }
 
     /**

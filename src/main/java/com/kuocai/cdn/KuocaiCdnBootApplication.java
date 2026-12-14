@@ -36,14 +36,18 @@ public class KuocaiCdnBootApplication implements SchedulingConfigurer {
         taskRegistrar.setTaskScheduler(taskScheduler());
     }
 
-    @Bean(name = "taskScheduler", destroyMethod = "shutdown")
+    @Bean(name = "taskScheduler", destroyMethod = "")
     public TaskScheduler taskScheduler() {
         ThreadPoolTaskScheduler taskScheduler = new ThreadPoolTaskScheduler();
         taskScheduler.setPoolSize(schedulingPoolSize);
         taskScheduler.setThreadNamePrefix("scheduling-");
         taskScheduler.setWaitForTasksToCompleteOnShutdown(true);
         taskScheduler.setAwaitTerminationSeconds(30);
-        taskScheduler.initialize();
+        // Spring initializes and destroys this scheduler once. Finish in-flight work,
+        // but do not start future cron jobs while the application is shutting down.
+        taskScheduler.setRemoveOnCancelPolicy(true);
+        taskScheduler.setContinueExistingPeriodicTasksAfterShutdownPolicy(false);
+        taskScheduler.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
         return taskScheduler;
     }
 }

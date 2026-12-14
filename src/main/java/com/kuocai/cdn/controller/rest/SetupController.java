@@ -1,7 +1,6 @@
 package com.kuocai.cdn.controller.rest;
 
 import com.alibaba.fastjson.JSONObject;
-import com.kuocai.cdn.config.SystemConfig;
 import com.kuocai.cdn.constant.ConfigBizTypeConstants;
 import com.kuocai.cdn.dto.SetupAdminRequest;
 import com.kuocai.cdn.dto.SetupDomainRequest;
@@ -20,7 +19,6 @@ import com.kuocai.cdn.service.SysUserService;
 import com.kuocai.cdn.util.Assert;
 import com.kuocai.cdn.util.JedisUtil;
 import com.kuocai.cdn.util.JwtUtil;
-import com.kuocai.cdn.util.PasswordUtils;
 import com.kuocai.cdn.util.SupportedVendorUtils;
 import com.kuocai.cdn.vo.InstallationStateVo;
 import com.kuocai.cdn.vo.WebsiteBaseConfigVo;
@@ -63,14 +61,21 @@ public class SetupController {
     }
 
     @GetMapping("/status")
-    public RespResult status() {
-        if (!installationStateService.isPending()) {
-            JSONObject completed = new JSONObject(true);
-            completed.put("installation", installationStateService.getState());
-            return RespResult.success("系统已经完成初始化", completed);
-        }
+    public RespResult status(HttpServletRequest request) {
+        InstallationStateVo state = installationStateService.getState();
         JSONObject data = new JSONObject(true);
-        data.put("installation", installationStateService.getState());
+        Map<String, String> claims = JwtUtil.claimsFormRequest(request);
+        boolean admin = claims != null && "admin".equals(claims.get("roleCode"))
+                && claims.get("userId") != null && claims.get("userId").matches("[1-9][0-9]{0,18}");
+        if (!admin || !InstallationStateVo.PENDING.equals(state.getStatus())) {
+            // Keep the public installation indicator suitable for the deployment health check.
+            JSONObject summary = new JSONObject(true);
+            summary.put("status", state.getStatus());
+            data.put("installation", summary);
+            return RespResult.success("初始化状态查询成功", data);
+        }
+        state.setModuleTestHashes(null);
+        data.put("installation", state);
         data.put("diagnostics", diagnosticsService.diagnose());
         data.put("vendors", SupportedVendorUtils.allVendorOptions().stream()
                 .filter(item -> isSelectableDefaultRoute(item.get("code")))
@@ -89,29 +94,25 @@ public class SetupController {
         try {
             Long adminId = requirePendingAdmin(servletRequest);
             SysUser admin = userService.queryById(adminId);
-            if (request == null || Assert.isEmpty(request.getCurrentPassword())
+            if (admin == null || !Long.valueOf(1L).equals(admin.getRoleId()) || request == null || Assert.isEmpty(request.getCurrentPassword())
                     || !userService.checkUserAccountLogin(admin, request.getCurrentPassword())) {
                 return RespResult.fail("当前临时管理员密码不正确");
             }
             if (Assert.isEmpty(request.getUserName()) || request.getUserName().trim().length() < 2) {
                 return RespResult.fail("管理员账号至少需要 2 个字符");
             }
-            if (!strongPassword(request.getNewPassword())) {
-                return RespResult.fail("新密码至少 10 位，并同时包含字母和数字");
+            try {
+                installationStateService.configureAdmin(adminId, admin.getUserPwd(), request.getUserName().trim(),
+                        trimToNull(request.getEmail()), request.getNewPassword());
+            } catch (org.springframework.dao.DataAccessException | org.springframework.transaction.TransactionException
+                    | IllegalStateException unavailable) {
+                return RespResult.fail("管理员资料保存结果待核对，请重新登录后确认初始化进度");
             }
-            if (Assert.notEmpty(request.getEmail()) && !request.getEmail().matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")) {
-                return RespResult.fail("管理员邮箱格式不正确");
+            try {
+                JedisUtil.delKey("user:" + adminId);
+            } catch (RuntimeException unavailable) {
+                return RespResult.fail("管理员资料已保存，缓存刷新失败，请恢复缓存后使用新密码重新登录");
             }
-            admin.setUserName(request.getUserName().trim());
-            admin.setEmail(trimToNull(request.getEmail()));
-            admin.setUserPwd(PasswordUtils.hash(request.getNewPassword()));
-            admin.setPwdSalt(null);
-            userService.save(admin);
-            JedisUtil.delKey("user:" + adminId);
-            installationStateService.update(state -> {
-                state.setAdminConfigured(true);
-                state.setCurrentStep(Math.max(state.getCurrentStep(), 3));
-            }, adminId);
             return RespResult.success("管理员账号已更新");
         } catch (BusinessException e) {
             return RespResult.fail(e.getMessage());
@@ -122,9 +123,11 @@ public class SetupController {
     public RespResult verifyDomain(@RequestBody SetupDomainRequest request, HttpServletRequest servletRequest) {
         try {
             Long adminId = requirePendingAdmin(servletRequest);
+            long revision = installationStateService.getState().getRevision();
             JSONObject result = domainService.verify(request == null ? null : request.getDomain());
             String domain = result.getString("domain");
             installationStateService.update(state -> {
+                if (state.getRevision() != revision) throw new IllegalStateException("初始化进度已变化，请重新验证");
                 state.setDomain(domain);
                 state.setDomainVerified(true);
                 state.setProxyConfigured(false);
@@ -133,6 +136,11 @@ public class SetupController {
             return RespResult.success("域名解析和 HTTP 端口验证通过", result);
         } catch (BusinessException e) {
             return RespResult.fail(e.getMessage());
+        } catch (SysConfigService.RefreshFailedException committed) {
+            return RespResult.fail(committed.getMessage());
+        } catch (org.springframework.dao.DataAccessException | org.springframework.transaction.TransactionException
+                | IllegalStateException failure) {
+            return RespResult.fail("初始化资料未能确认，请重新读取当前进度并核对配置");
         }
     }
 
@@ -146,15 +154,17 @@ public class SetupController {
                 return RespResult.fail("请先重新验证当前域名的 DNS 解析");
             }
             domainService.apply(domain);
-            installationStateService.update(value -> {
-                value.setProxyConfigured(true);
-                value.setCurrentStep(Math.max(value.getCurrentStep(), 5));
-            }, adminId);
+            installationStateService.recordProxy(adminId, domain, state.getRevision());
             JSONObject result = new JSONObject(true);
             result.put("url", "https://" + domain + "/setup");
             return RespResult.success("HTTPS 已配置并验证成功", result);
         } catch (BusinessException e) {
             return RespResult.fail(e.getMessage());
+        } catch (SysConfigService.RefreshFailedException committed) {
+            return RespResult.fail(committed.getMessage());
+        } catch (org.springframework.dao.DataAccessException | org.springframework.transaction.TransactionException
+                | IllegalStateException failure) {
+            return RespResult.fail("初始化资料未能确认，请重新读取当前进度并核对配置");
         }
     }
 
@@ -162,7 +172,7 @@ public class SetupController {
     public RespResult website(@RequestBody SetupWebsiteRequest request, HttpServletRequest servletRequest) {
         try {
             Long adminId = requirePendingAdmin(servletRequest);
-            if (request == null || Assert.isEmpty(request.getWebsiteName())) {
+            if (request == null || request.getWebsiteName() == null || request.getWebsiteName().trim().isEmpty()) {
                 return RespResult.fail("网站名称不能为空");
             }
             if (request.getDefaultFlowPrice() == null || request.getDefaultFlowPrice().compareTo(BigDecimal.ZERO) < 0) {
@@ -174,29 +184,31 @@ public class SetupController {
             if (!isSelectableDefaultRoute(request.getDefaultUserRoute())) {
                 return RespResult.fail("默认厂商不在开源版支持范围内");
             }
-            WebsiteBaseConfigVo config = sysConfigService.getConfigContentVo(
-                    WebsiteBaseConfigVo.class, ConfigBizTypeConstants.WEBSITE_BASE_CONFIG);
-            if (config == null) {
-                config = new WebsiteBaseConfigVo();
-            }
-            config.setWebsiteName(request.getWebsiteName().trim());
-            config.setWebsiteLogoImg(trimToNull(request.getWebsiteLogoImg()));
-            config.setWebsiteIconImg(trimToNull(request.getWebsiteIconImg()));
-            config.setIcpNumber(trimToNull(request.getIcpNumber()));
-            config.setDefaultFlowPrice(request.getDefaultFlowPrice());
-            config.setMaxDomainCount(request.getMaxDomainCount());
-            config.setMaxDomainCountProxy(0);
-            config.setDefaultUserRoute(request.getDefaultUserRoute());
-            applyWebsiteDefaults(config);
-            sysConfigService.saveConfig(config, ConfigBizTypeConstants.WEBSITE_BASE_CONFIG, adminId);
-            SystemConfig.websiteBaseConfig = config;
-            installationStateService.update(state -> {
-                state.setWebsiteConfigured(true);
-                state.setCurrentStep(Math.max(state.getCurrentStep(), 6));
-            }, adminId);
+            installationStateService.saveWebsite(adminId, () -> {
+                WebsiteBaseConfigVo config = sysConfigService.getConfigContentVo(
+                        WebsiteBaseConfigVo.class, ConfigBizTypeConstants.WEBSITE_BASE_CONFIG);
+                if (config == null) {
+                    config = new WebsiteBaseConfigVo();
+                }
+                config.setWebsiteName(request.getWebsiteName().trim());
+                config.setWebsiteLogoImg(trimToNull(request.getWebsiteLogoImg()));
+                config.setWebsiteIconImg(trimToNull(request.getWebsiteIconImg()));
+                config.setIcpNumber(trimToNull(request.getIcpNumber()));
+                config.setDefaultFlowPrice(request.getDefaultFlowPrice());
+                config.setMaxDomainCount(request.getMaxDomainCount());
+                config.setMaxDomainCountProxy(0);
+                config.setDefaultUserRoute(request.getDefaultUserRoute());
+                applyWebsiteDefaults(config);
+                sysConfigService.saveConfig(config, ConfigBizTypeConstants.WEBSITE_BASE_CONFIG, adminId);
+            });
             return RespResult.success("网站基础配置已保存");
         } catch (BusinessException e) {
             return RespResult.fail(e.getMessage());
+        } catch (SysConfigService.RefreshFailedException committed) {
+            return RespResult.fail(committed.getMessage());
+        } catch (org.springframework.dao.DataAccessException | org.springframework.transaction.TransactionException
+                | IllegalStateException failure) {
+            return RespResult.fail("初始化资料未能确认，请重新读取当前进度并核对配置");
         }
     }
 
@@ -208,6 +220,11 @@ public class SetupController {
             return RespResult.success(moduleService.test(module, request, adminId));
         } catch (BusinessException e) {
             return RespResult.fail(e.getMessage());
+        } catch (SysConfigService.RefreshFailedException committed) {
+            return RespResult.fail(committed.getMessage());
+        } catch (org.springframework.dao.DataAccessException | org.springframework.transaction.TransactionException
+                | IllegalStateException failure) {
+            return RespResult.fail("初始化资料未能确认，请重新读取当前进度并核对配置");
         }
     }
 
@@ -220,6 +237,11 @@ public class SetupController {
             return RespResult.success(Boolean.TRUE.equals(request.getEnabled()) ? "模块配置已保存" : "模块已跳过");
         } catch (BusinessException e) {
             return RespResult.fail(e.getMessage());
+        } catch (SysConfigService.RefreshFailedException committed) {
+            return RespResult.fail(committed.getMessage());
+        } catch (org.springframework.dao.DataAccessException | org.springframework.transaction.TransactionException
+                | IllegalStateException failure) {
+            return RespResult.fail("初始化资料未能确认，请重新读取当前进度并核对配置");
         }
     }
 
@@ -239,7 +261,12 @@ public class SetupController {
             if (Assert.isEmpty(currentHost)) {
                 currentHost = servletRequest.getHeader("Host");
             }
-            String configuredDomain = installationStateService.getState().getDomain();
+            InstallationStateVo checked = installationStateService.getState();
+            String configuredDomain = checked.getDomain();
+            if (Assert.isEmpty(configuredDomain) || !Boolean.TRUE.equals(checked.getDomainVerified())
+                    || !Boolean.TRUE.equals(checked.getProxyConfigured())) {
+                return RespResult.fail("请先完成域名和 HTTPS 验证");
+            }
             if (!domainService.normalizeHost(currentHost).equals(configuredDomain)) {
                 return RespResult.fail("请先通过 https://" + configuredDomain + "/kuocaiadmin 登录，再完成初始化");
             }
@@ -251,13 +278,17 @@ public class SetupController {
             if (!isSelectableDefaultRoute(website.getDefaultUserRoute())) {
                 return RespResult.fail("网站默认厂商配置无效");
             }
-            installationStateService.complete(adminId);
+            InstallationStateVo completed = installationStateService.complete(adminId, configuredDomain, checked.getRevision());
             JSONObject result = new JSONObject(true);
-            String domain = installationStateService.getState().getDomain();
-            result.put("redirect", Assert.isEmpty(domain) ? "/dashboard" : "https://" + domain + "/dashboard");
+            result.put("redirect", "https://" + completed.getDomain() + "/dashboard");
             return RespResult.success("首次初始化已完成", result);
-        } catch (BusinessException | IllegalStateException e) {
+        } catch (BusinessException e) {
             return RespResult.fail(e.getMessage());
+        } catch (SysConfigService.RefreshFailedException committed) {
+            return RespResult.fail(committed.getMessage());
+        } catch (org.springframework.dao.DataAccessException | org.springframework.transaction.TransactionException
+                | IllegalStateException failure) {
+            return RespResult.fail("初始化资料未能确认，请重新读取当前进度并核对配置");
         }
     }
 
@@ -269,12 +300,13 @@ public class SetupController {
         if (Assert.isEmpty(claims) || !"admin".equals(claims.get("roleCode"))) {
             throw new BusinessException("只有管理员可以执行首次初始化");
         }
-        return Long.valueOf(claims.get("userId"));
-    }
-
-    private boolean strongPassword(String value) {
-        return value != null && value.length() >= 10
-                && value.matches(".*[A-Za-z].*") && value.matches(".*[0-9].*");
+        String id = claims.get("userId");
+        if (id == null || !id.matches("[1-9][0-9]{0,18}")) throw new BusinessException("请重新登录管理员账号");
+        try {
+            return Long.valueOf(id);
+        } catch (NumberFormatException badId) {
+            throw new BusinessException("请重新登录管理员账号");
+        }
     }
 
     private String trimToNull(String value) {

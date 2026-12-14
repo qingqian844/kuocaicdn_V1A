@@ -46,32 +46,51 @@ public class FaceCertifyVerifyApi {
         return alipayClient(SystemConfig.alipayAuthenticationConfig);
     }
 
+    private static String appId(AlipayAuthenticationConfigVo adminConfig) throws BusinessException {
+        return requireConfig(
+                adminConfig == null ? null : adminConfig.getAppIdAlipay(),
+                configuredAppId,
+                "alipay.face.app-id",
+                "ALIPAY_FACE_APP_ID"
+        );
+    }
+
+    private static String privateKey(AlipayAuthenticationConfigVo adminConfig) throws BusinessException {
+        return requireConfig(
+                adminConfig == null ? null : adminConfig.getPrivateKeyAlipay(),
+                configuredPrivateKey,
+                "alipay.face.private-key",
+                "ALIPAY_FACE_PRIVATE_KEY"
+        );
+    }
+
+    private static String publicKey(AlipayAuthenticationConfigVo adminConfig) throws BusinessException {
+        return requireConfig(
+                adminConfig == null ? null : adminConfig.getPublicKeyAlipay(),
+                configuredAlipayPublicKey,
+                "alipay.face.public-key",
+                "ALIPAY_FACE_PUBLIC_KEY"
+        );
+    }
+
+    /** Check required inputs only. No SDK client is created and no network request is made. */
+    public static void requireConfigured(AlipayAuthenticationConfigVo adminConfig) throws BusinessException {
+        appId(adminConfig);
+        privateKey(adminConfig);
+        publicKey(adminConfig);
+    }
+
     private static AlipayClient alipayClient(AlipayAuthenticationConfigVo adminConfig) throws BusinessException {
         return new DefaultAlipayClient(
                 firstNonBlank(
                         adminConfig == null ? null : adminConfig.getGatewayUrlAlipay(),
                         valueOrDefault(configuredServerUrl, "alipay.face.server-url", "ALIPAY_FACE_SERVER_URL", DEFAULT_SERVER_URL)
                 ),
-                requireConfig(
-                        adminConfig == null ? null : adminConfig.getAppIdAlipay(),
-                        configuredAppId,
-                        "alipay.face.app-id",
-                        "ALIPAY_FACE_APP_ID"
-                ),
-                requireConfig(
-                        adminConfig == null ? null : adminConfig.getPrivateKeyAlipay(),
-                        configuredPrivateKey,
-                        "alipay.face.private-key",
-                        "ALIPAY_FACE_PRIVATE_KEY"
-                ),
+                appId(adminConfig),
+                privateKey(adminConfig),
                 FORMAT,
                 CHARSET,
-                requireConfig(
-                        adminConfig == null ? null : adminConfig.getPublicKeyAlipay(),
-                        configuredAlipayPublicKey,
-                        "alipay.face.public-key",
-                        "ALIPAY_FACE_PUBLIC_KEY"
-                ),
+                publicKey(adminConfig),
                 SIGN_TYPE
         );
     }
@@ -89,7 +108,7 @@ public class FaceCertifyVerifyApi {
         if (hasText(value)) {
             return value.trim();
         }
-        throw new BusinessException("Alipay face certification is not configured: " + propertyName);
+        throw new BusinessException("个人认证服务暂不可用，请联系网站管理员");
     }
 
     private static String valueOrDefault(String configuredValue, String propertyName, String envName, String defaultValue) {
@@ -134,16 +153,15 @@ public class FaceCertifyVerifyApi {
         merchantConfig.put("face_reserve_strategy", "reserve");
         model.put("merchant_config", merchantConfig);
         request.setBizContent(model.toJSONString());
-        log.info("人脸核身初始化请求参数：{}, {}", model.toJSONString(), faceCertifyVerify.getOrderNo());
         try {
             DatadigitalFincloudGeneralsaasFaceCertifyInitializeResponse response = alipayClient.execute(request);
             if (response.isSuccess()) {
                 faceCertifyVerify.setCertifyId(response.getCertifyId());
             } else {
-                throw new BusinessException(response.getSubMsg());
+                throw new BusinessException("认证服务暂时未能完成请求，请稍后重试");
             }
         } catch (AlipayApiException e) {
-            throw new BusinessException("人脸核身初始化失败：{}", e.getMessage()).setCause(e);
+            throw new BusinessException("人脸核身初始化失败，请稍后重试");
         }
         return faceCertifyVerify;
     }
@@ -164,10 +182,10 @@ public class FaceCertifyVerifyApi {
             if (response.isSuccess()) {
                 return response.getCertifyUrl();
             } else {
-                throw new BusinessException(response.getSubMsg());
+                throw new BusinessException("认证服务暂时未能完成请求，请稍后重试");
             }
         } catch (AlipayApiException e) {
-            throw new BusinessException("人脸核身失败：{}", e.getMessage()).setCause(e);
+            throw new BusinessException("人脸核身失败，请稍后重试");
         }
     }
 
@@ -188,13 +206,13 @@ public class FaceCertifyVerifyApi {
                 if ("T".equals(response.getPassed())) {
                     return "TRUE";
                 } else {
-                    return response.getFailReason();
+                    return response.getFailReason() == null ? null : "认证未通过，请核对资料后重试";
                 }
             } else {
-                throw new BusinessException(response.getSubMsg());
+                throw new BusinessException("认证服务暂时未能完成请求，请稍后重试");
             }
         } catch (AlipayApiException e) {
-            throw new BusinessException("人脸核身验证失败：{}", e.getMessage()).setCause(e);
+            throw new BusinessException("人脸核身验证失败，请稍后重试");
         }
     }
 }

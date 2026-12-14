@@ -177,7 +177,7 @@
     </script>
 </head>
 
-<body class="d-flex align-items-center min-h-100">
+<body class="d-flex align-items-center min-h-100" th:with="hasWebsiteAgreement=${websiteAgreementConfig != null and !#strings.isEmpty(websiteAgreementConfig.agreementInfo)}">
 
 <script th:src="@{dashboard/assets/js/hs.theme-appearance.js}"></script>
 
@@ -293,14 +293,14 @@
 
                             <div class="input-group input-group-merge" data-hs-validation-validate-class>
                                 <input type="password" class="form-control form-control-lg"
-                                       name="password" id="userPassword1" placeholder="输入密码" maxlength="16"
+                                       name="password" id="userPassword1" placeholder="输入 8 至 16 位密码"
                                        minlength="8">
                             </div>
                         </div>
                         <!-- End Form -->
 
                         <!-- Form Check -->
-                        <div class="form-check mb-4">
+                        <div class="form-check mb-4" th:if="${hasWebsiteAgreement}">
                             <input class="form-check-input" type="checkbox" value="" id="readme">
                             <label class="form-check-label" for="readme">
                                 我已阅读并同意 <a href="#" data-bs-toggle="modal" data-bs-target="#exampleModalScrollable">《用户协议》</a>
@@ -326,14 +326,14 @@
 </main>
 <!-- ========== END MAIN CONTENT ========== -->
 
-<div class="modal fade" id="exampleModalScrollable" tabindex="-1" role="dialog" aria-labelledby="exampleModalScrollableTitle" aria-hidden="true">
+<div class="modal fade" th:if="${hasWebsiteAgreement}" id="exampleModalScrollable" tabindex="-1" role="dialog" aria-labelledby="exampleModalScrollableTitle" aria-hidden="true">
     <div class="modal-dialog modal-dialog-scrollable" role="document">
         <div class="modal-content">
             <div class="modal-header">
                 <h5 class="modal-title" id="exampleModalScrollableTitle">《服务用户协议》</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
-            <div class="modal-body" th:utext="${websiteAgreementConfig.getAgreementInfo()}">
+            <div class="modal-body" th:utext="${websiteAgreementConfig != null ? websiteAgreementConfig.getAgreementInfo() : ''}">
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-white" data-bs-dismiss="modal">关闭</button>
@@ -360,7 +360,7 @@
 <script th:src="@{common/custom.js}"></script>
 <script th:src="@{common/custom_ceo.js(v='20260719-logout-fix')}"></script>
 <script th:src="@{common/custom_cmo.js}"></script>
-<script th:src="@{common/custom_cto.js(v='20260625-register-no-extra-verify')}"></script>
+<script th:src="@{common/custom_cto.js(v='20261203-agreement-r4')}"></script>
 <script th:src="@{common/gt4.js}"></script>
 
 
@@ -395,6 +395,7 @@
             }
         }
         function go(e) {
+            if (!gtn) return verificationUnavailable();
             const result = gtn.getValidate();
             if (!phoneReg(va.value)) {
                 layerWarn("请输入正确的手机号码！")
@@ -408,11 +409,20 @@
         }
         window.addEventListener('load', load, false)
         btn.addEventListener('click', go, false)
-        gt({ captchaId: gta }, gtb)
-    })(window, initGeetest4, document)
+
+        function verificationUnavailable() {
+            btn.disabled = true;
+            const target = doc.getElementById('man-machine-verification');
+            target.setAttribute('role', 'status');
+            target.textContent = '人机验证暂时不可用，请检查网络后刷新页面。';
+        }
+        if (typeof gt !== 'function') {
+            verificationUnavailable();
+            return;
+        }
+        gt({ captchaId: gta, onError: verificationUnavailable, offlineCb: verificationUnavailable }, gtb)
+    })(window, window.initGeetest4, document)
 </script>
+<div th:replace="common/common-dashboard::#agent"></div>
 </body>
 </html>
-
-<div th:replace="common/common-dashboard::#agent"></div>
-

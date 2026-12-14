@@ -12,7 +12,7 @@ import java.util.Map;
 
 @Slf4j
 @Controller
-@Scope(value = "session")
+@Scope(value = "request")
 public class FrontPageController extends BaseController {
 
     @GetMapping("/")

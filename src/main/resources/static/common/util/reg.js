@@ -4,8 +4,9 @@
  * @returns {boolean}
  */
 function emailReg(email) {
-    let reg = /^[\da-zA-Z]+([\-\.\_]?[\da-zA-Z]+)*@[\da-zA-Z]+([\-\.]?[\da-zA-Z]+)*(\.[a-zA-Z]{2,})+$/i;
-    return reg.test(email);
+    // A separator must be followed by another segment. Keep + tags intact.
+    if (typeof email !== "string" || email.length > 255) return false;
+    return /^[a-z\d]+(?:[+._-][a-z\d]+)*@(?:[a-z\d]+(?:-[a-z\d]+)*\.)+[a-z]{2,}$/i.test(email);
 }
 
 /**

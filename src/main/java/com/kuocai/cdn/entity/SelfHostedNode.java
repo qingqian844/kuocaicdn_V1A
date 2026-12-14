@@ -1,6 +1,8 @@
 package com.kuocai.cdn.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.fasterxml.jackson.annotation.JsonIgnore;
@@ -27,13 +29,19 @@ public class SelfHostedNode implements Serializable {
     @JsonSerialize(using = ToStringSerializer.class)
     private Long id;
     private String nodeName;
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     private String host;
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     private Integer sshPort;
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     private String sshUsername;
     @JsonIgnore
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     private String sshPasswordCipher;
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     private String sshHostKey;
     @JsonIgnore
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     private String agentTokenHash;
     private String region;
     private Integer weight;

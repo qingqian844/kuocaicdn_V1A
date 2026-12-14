@@ -221,6 +221,10 @@
     <main id="content" role="main" class="main">
         <!-- Content -->
         <div class="content container-fluid">
+            <div id="kc-plugin-workspace" th:attr="data-kuocai-domain-id=${domain.id}">
+                <div th:if="${loginUserRoleCode == 'admin'}" data-kuocai-slot="admin.domain.detail.tab" aria-label="域名扩展"></div>
+                <div th:if="${loginUserRoleCode == 'user'}" data-kuocai-slot="user.domain.detail.tab" aria-label="我的域名扩展"></div>
+            </div>
             <!-- Page Header -->
             <div class="page-header">
                 <div class="row align-items-center">

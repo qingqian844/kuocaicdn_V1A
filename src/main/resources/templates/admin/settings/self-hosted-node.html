@@ -15,6 +15,14 @@
     <style>
         .edge-table td { vertical-align: middle; }
         .edge-endpoint { min-width: 175px; }
+        .kc-ssh-field { width: min(460px, calc(100vw - 76px)); color: #33475b; line-height: 1.55; white-space: normal; overflow-wrap: anywhere; }
+        .kc-ssh-field.kc-ssh-password { width: min(360px, calc(100vw - 76px)); }
+        .kc-ssh-field strong { display: block; margin: 0 0 4px; }
+        .kc-ssh-field code { display: block; margin: 6px 0 12px; padding: 9px 10px; color: #23354a; background: #f3f6fb; border-radius: 5px; font-size: 13px; white-space: normal; word-break: break-all; }
+        .layui-layer-prompt .kc-ssh-field .layui-layer-input { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; height: 42px; margin: 8px 0 0; }
+        @media (max-width: 575px) {
+            .layui-layer-prompt .kc-ssh-field .layui-layer-input { font-size: 16px; }
+        }
         .edge-actions { white-space: nowrap; }
         .edge-field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
         .edge-loading { min-height: 160px; display: flex; align-items: center; justify-content: center; }
@@ -67,7 +75,7 @@
 
         <div class="alert alert-soft-info d-flex align-items-start">
             <i class="bi-info-circle me-2 mt-1"></i>
-            <div>节点首次安装会显示 SSH 主机指纹，核对后再次确认才会安装 Agent。安装成功后 SSH 密码会从控制端清除，后续配置通过 Agent 安全下发。请确保节点公网 80/443 端口已在安全组和防火墙中放行。</div>
+            <div>安装或测试前，请先探测 SSH 主机密钥，通过独立可信渠道核对指纹并输入确认。探测到的指纹本身不能证明服务器身份。安装成功后 SSH 密码会从控制端清除，后续配置通过 Agent 安全下发。请确保节点公网 80/443 端口已在安全组和防火墙中放行。</div>
         </div>
 
         <div class="row mb-4">
@@ -321,7 +329,7 @@
     function renderSummary() {
         document.getElementById('summaryTotal').textContent = nodes.length;
         document.getElementById('summaryOnline').textContent = nodes.filter(n => n.status === 'online').length;
-        document.getElementById('summaryAbnormal').textContent = nodes.filter(n => ['offline','degraded','install_failed'].includes(n.status)).length;
+        document.getElementById('summaryAbnormal').textContent = nodes.filter(n => ['offline','degraded','install_failed'].includes(n.status) || n.sshOperationState==='orphaned').length;
         document.getElementById('summaryGroups').textContent = groups.length;
     }
 
@@ -347,14 +355,16 @@
                 ? '<span class="d-block small text-warning">OSSFS 权限保护：当前写入本地缓存</span>' : '';
             return '<tr><td class="edge-endpoint"><span class="d-block fw-semibold">' + esc(node.nodeName) + '</span><span class="d-block text-muted">' + esc(node.host) + ':' + node.sshPort + '</span></td>' +
                 '<td><span class="d-block">' + esc(node.groupName || '未分组') + '</span><span class="text-muted">' + esc(node.region || '-') + '</span></td>' +
-                '<td>' + statusBadge(node.status) + (enabled ? '' : '<span class="badge bg-soft-secondary text-secondary ms-1">已停用</span>') + (node.portForwardWarning ? '<span class="d-block small text-warning mt-1">端口转发受限</span>' : '') + '</td>' +
+                '<td>' + statusBadge(node.status) + installStatus(node) + (enabled ? '' : '<span class="badge bg-soft-secondary text-secondary ms-1">已停用</span>') + (node.portForwardWarning ? '<span class="d-block small text-warning mt-1">端口转发受限</span>' : '') + '</td>' +
                 '<td><span class="edge-metric d-inline-block">CPU ' + metric(node.cpuUsage) + '</span><span class="edge-metric d-inline-block">内存 ' + metric(node.memoryUsage) + '</span><span class="edge-metric d-inline-block">磁盘 ' + metric(node.diskUsage) + '</span></td>' +
                 '<td><span class="d-block edge-table-rate">↑ ' + bytesRate(node.txRateBps) + '　↓ ' + bytesRate(node.rxRateBps) + '</span><span class="d-block small text-muted">累计 ↑ ' + bytes(node.txBytes) + ' / ↓ ' + bytes(node.rxBytes) + '</span><span class="d-block small text-muted">' + cacheLabel + '</span>' + storageLabel + fallbackLabel + '<span class="small text-muted text-wrap" title="当前目录：' + esc(node.activeCacheDirectory || node.cacheDirectory || '') + '">' + esc(node.cacheDiskMount || '/') + '</span></td>' +
                 '<td><span class="d-block">期望 ' + (node.desiredConfigVersion || 0) + '</span><span class="text-muted">已应用 ' + (node.appliedConfigVersion || 0) + '</span></td>' +
                 '<td>' + dateText(node.lastHeartbeat) + (node.lastError ? '<span class="d-block text-danger text-wrap" style="max-width:200px">' + esc(node.lastError) + '</span>' : '') + (node.portForwardWarning ? '<span class="d-block text-warning text-wrap" style="max-width:220px">CDN 服务正常；' + esc(node.portForwardWarning) + '</span>' : '') + '</td>' +
                 '<td class="text-end edge-actions"><button class="btn btn-white btn-icon btn-sm" title="状态与历史" onclick="openNodeDetail(\'' + node.id + '\')"><i class="bi-activity"></i></button> ' +
+                '<button class="btn btn-white btn-icon btn-sm" title="核对 SSH 主机密钥" onclick="probeHostKey(\'' + node.id + '\')"><i class="bi-key"></i></button> ' +
+                '<button class="btn btn-white btn-icon btn-sm" title="查看 SSH 操作状态" aria-label="查看 SSH 操作状态" onclick="recoverSshOperation(\'' + node.id + '\')"><i class="bi-arrow-counterclockwise"></i></button> ' +
                 '<button class="btn btn-white btn-icon btn-sm" title="测试 SSH" onclick="testNode(\'' + node.id + '\')"><i class="bi-plug"></i></button> ' +
-                '<button class="btn btn-white btn-icon btn-sm" title="安装 Agent" onclick="installNode(\'' + node.id + '\', false)"><i class="bi-cloud-download"></i></button> ' +
+                installAction(node) +
                 '<button class="btn btn-white btn-icon btn-sm" title="编辑" onclick="editNode(\'' + node.id + '\')"><i class="bi-pencil"></i></button> ' +
                 '<div class="btn-group"><button class="btn btn-white btn-icon btn-sm dropdown-toggle dropdown-toggle-empty" data-bs-toggle="dropdown"></button><div class="dropdown-menu dropdown-menu-end">' +
                 '<button class="dropdown-item" onclick="setNodeStatus(\'' + node.id + '\',' + (!enabled) + ')"><i class="bi-power dropdown-item-icon"></i>' + (enabled ? '停用' : '启用') + '</button>' +
@@ -430,7 +440,7 @@
         document.getElementById('nodeModalTitle').textContent = '编辑节点'; document.getElementById('nodeId').value = node.id;
         document.getElementById('nodeName').value = node.nodeName || ''; document.getElementById('nodeHost').value = node.host || '';
         document.getElementById('sshPort').value = node.sshPort || 22; document.getElementById('sshUsername').value = node.sshUsername || 'root';
-        document.getElementById('sshPassword').value = ''; document.getElementById('sshPassword').placeholder = node.passwordConfigured ? '留空则保持原密码' : '如需重装 Agent，请重新输入 SSH 密码'; document.getElementById('nodeRegion').value = node.region || ''; document.getElementById('nodeWeight').value = node.weight || 100;
+        document.getElementById('sshPassword').value = ''; document.getElementById('sshPassword').placeholder = node.passwordConfigured ? '留空则保持原密码' : '如需安装 Agent，请重新输入 SSH 密码'; document.getElementById('nodeRegion').value = node.region || ''; document.getElementById('nodeWeight').value = node.weight || 100;
         document.getElementById('nodeCacheMaxSizeGb').value = node.cacheMaxSizeGb || 50; document.getElementById('nodeCacheStorageKey').value = node.cacheStorageKey || ''; document.getElementById('nodeCacheStorageWriter').checked = node.cacheStorageWriter === 1; document.getElementById('nodeCacheCleanupAgeDays').value = node.cacheCleanupAgeDays || 7; document.getElementById('nodeCacheCleanupMinHits').value = node.cacheCleanupMinHits || 1; document.getElementById('nodeCacheCleanupEnabled').checked = node.cacheCleanupEnabled !== 0; renderCacheDiskOptions(node);
         document.getElementById('nodeRemark').value = node.remark || ''; document.getElementById('nodeEnabled').checked = node.enabled === 1; const selectedGroups = (node.groupIds || (node.groupId ? [node.groupId] : [])).map(String); Array.from(document.getElementById('nodeGroup').options).forEach(option => option.selected = selectedGroups.includes(String(option.value)));
         nodeModal.show();
@@ -440,7 +450,7 @@
         const button = document.getElementById('saveNodeButton'); button.disabled = true;
         const groupIds = Array.from(document.getElementById('nodeGroup').selectedOptions).map(option => option.value);
         const payload = {id: value('nodeId') || null, nodeName: value('nodeName'), host: value('nodeHost'), sshPort: numberValue('sshPort'), sshUsername: value('sshUsername'), sshPassword: document.getElementById('sshPassword').value, region: value('nodeRegion'), weight: numberValue('nodeWeight'), enabled: document.getElementById('nodeEnabled').checked ? 1 : 0, groupId: groupIds.length ? groupIds[0] : null, groupIds: groupIds, cacheDiskMount: value('nodeCacheDisk') || '/', cacheStorageKey: value('nodeCacheStorageKey'), cacheStorageWriter: document.getElementById('nodeCacheStorageWriter').checked ? 1 : 0, cacheMaxSizeGb: numberValue('nodeCacheMaxSizeGb'), cacheCleanupEnabled: document.getElementById('nodeCacheCleanupEnabled').checked ? 1 : 0, cacheCleanupAgeDays: numberValue('nodeCacheCleanupAgeDays'), cacheCleanupMinHits: numberValue('nodeCacheCleanupMinHits'), remark: value('nodeRemark')};
-        try { const result = await request('SelfHostedNode/save', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}); layer.msg(result.message,{icon:1}); nodeModal.hide(); await loadData(); }
+        try { const result = await sshCsrfRequest('SelfHostedNode/save', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}); layer.msg(result.message,{icon:1}); nodeModal.hide(); await loadData(); }
         catch (error) { layer.msg(error.message,{icon:2}); } finally { button.disabled = false; }
     }
 
@@ -461,30 +471,261 @@
     }
 
     async function post(url, values) { return request(url,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(values)}); }
-    async function testNode(id) { const loading=layer.load(2); try{const r=await post('SelfHostedNode/test',{id});layer.msg(r.message,{icon:1,time:6000});}catch(e){layer.msg(e.message,{icon:2,time:6000});}finally{layer.close(loading);} }
+    async function sshCsrfRequest(url, options) {
+        const result = await request('SelfHostedNode/host-key/csrf', {method:'GET'});
+        const token = result && result.data && result.data.csrfToken;
+        if (typeof token !== 'string' || !token.trim()) throw new Error('无法获取会话安全令牌，请刷新页面后重试');
+        const opts = Object.assign({}, options, {headers:Object.assign({}, options && options.headers, {'X-Kuocai-CSRF':token})});
+        return request(url, opts);
+    }
+    async function testNode(id) { const loading=layer.load(2); try{const r=await sshCsrfRequest('SelfHostedNode/test',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({id})});layer.msg(r.message,{icon:1,time:6000});}catch(e){layer.msg(e.message,{icon:2,time:6000});}finally{layer.close(loading);} }
 
-    async function installNode(id, confirmed, transientPassword) {
-        const node = nodes.find(item => String(item.id) === String(id));
-        if (!transientPassword && node && !node.passwordConfigured) {
-            layer.prompt({formType:1,title:'输入节点 root SSH 密码',area:'420px',
-                placeholder:'密码仅用于本次重装，不会保存'}, function(password,index){
-                if (!password) { layer.msg('请输入 SSH 密码',{icon:2}); return; }
-                layer.close(index); installNode(id,confirmed,password);
+    // The server must bind and consume each challenge atomically, independently of this UI.
+    async function probeHostKey(id) {
+        const loading = layer.load(2);
+        try {
+            const result = await sshCsrfRequest('SelfHostedNode/host-key/probe', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({id: id})
             });
-            return;
-        }
-        const loading=layer.load(2); try {
-            const values={id}; if(transientPassword) values.sshPassword=transientPassword;
-            const response=await fetch('SelfHostedNode/install',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(values)}); const result=await response.json();
+            const item = result.data;
+            if (!item || typeof item.challenge !== 'string' || !item.challenge ||
+                typeof item.host !== 'string' || !item.host ||
+                !Number.isInteger(Number(item.port)) || Number(item.port) < 1 || Number(item.port) > 65535 ||
+                typeof item.algorithm !== 'string' || !item.algorithm ||
+                typeof item.fingerprint !== 'string' || !/^SHA256:[A-Za-z0-9+/]{43}$/.test(item.fingerprint)) {
+                throw new Error('服务器返回的主机密钥信息不完整，请重新探测');
+            }
             layer.close(loading);
-            if(result.code==='SUCCESS'){layer.msg(result.message,{icon:1,time:5000});await loadData();return;}
-            if(!confirmed && String(result.message||'').startsWith('首次连接已记录')){layer.confirm(esc(result.message)+'<br><br>指纹核对无误后继续安装。',{title:'确认 SSH 主机指纹',area:'520px'},function(index){layer.close(index);installNode(id,true,transientPassword);});return;}
-            layer.msg(result.message||'安装失败',{icon:2,time:7000}); await loadData();
-        } catch(error){layer.close(loading);layer.msg(error.message,{icon:2,time:7000});}
+            let confirming = false;
+            const details = '<strong>' + esc(item.host) + ':' + esc(String(item.port)) + '</strong>' +
+                esc(item.algorithm) + ' 主机指纹<code>' + esc(item.fingerprint) + '</code>' +
+                '通过独立可信渠道核对地址、端口和算法，再输入从该渠道获取的指纹。';
+            layer.prompt({title: '核对 SSH 主机密钥', maxHeight: Math.max(240,window.innerHeight-32),
+                content: '<div class="kc-ssh-field">' + details +
+                    '<input type="text" class="layui-layer-input" autocomplete="off" autocapitalize="none" ' +
+                    'spellcheck="false" aria-label="已独立核对的 SHA256 指纹" placeholder="输入 SHA256 指纹"></div>'},
+                async function (fingerprint, index) {
+                    if (confirming) return;
+                    const entered = String(fingerprint || '').trim();
+                    if (!entered || entered !== item.fingerprint) {
+                        layer.msg('输入的指纹与探测结果不一致，请重新核对', {icon:2}); return;
+                    }
+                    confirming = true;
+                    try {
+                        const confirmation = await sshCsrfRequest('SelfHostedNode/host-key/confirm', {
+                            method: 'POST', headers: {'Content-Type': 'application/json'},
+                            body: JSON.stringify({id: id, challenge: item.challenge, fingerprint: entered})
+                        });
+                        layer.close(index); layer.msg(confirmation.message || '主机密钥已确认', {icon:1});
+                        await loadData();
+                    } catch (error) {
+                        layer.msg(error.message || '确认失败，请重新探测', {icon:2, time:6000});
+                    } finally { confirming = false; }
+                });
+        } catch (error) {
+            layer.close(loading); layer.msg(error.message || '探测失败', {icon:2, time:6000});
+        }
     }
 
-    async function setNodeStatus(id, enabled){try{const r=await post('SelfHostedNode/status',{id,enabled});layer.msg(r.message,{icon:1});await loadData();}catch(e){layer.msg(e.message,{icon:2});}}
-    function deleteNode(id){layer.confirm('删除后该节点将不再接收配置，确定继续吗？',{title:'删除节点'},async function(index){layer.close(index);try{const r=await post('SelfHostedNode/delete',{id});layer.msg(r.message,{icon:1});await loadData();}catch(e){layer.msg(e.message,{icon:2});}});}
+    async function recoverSshOperation(id) {
+        const loading = layer.load(2);
+        let operation;
+        try {
+            operation = await readSshOperation(String(id));
+            if (operation.state === 'idle') {
+                if (installNeedsReview.delete(String(id))) await loadData();
+                layer.close(loading);
+                layer.msg('当前没有占用中的操作。安装是否成功仍需核对节点状态。',{icon:1,time:5000});
+                return;
+            }
+        } catch (error) {
+            layer.close(loading); layer.msg(esc(error.message || '读取 SSH 操作状态失败'), {icon:2,time:6000}); return;
+        }
+        layer.close(loading);
+        function display(value) {
+            if (value === undefined || value === null || value === '') return '未记录';
+            return esc(typeof value === 'object' ? JSON.stringify(value) : String(value));
+        }
+        function time(value) {
+            const n = Number(value);
+            return Number.isFinite(n) && n > 0 && !Number.isNaN(new Date(n).getTime())
+                ? esc(new Date(n).toLocaleString()) : '未记录';
+        }
+        const details = '<p>状态　' + (operation.state==='active'?'进行中':'待核查') + '<br>操作引用：' + display(operation.operationRef) +
+            '<br>原控制面实例：' + display(operation.ownerInstance) + '<br>原进程/PID 信息：' + display(operation.ownerRuntime) +
+            '<br>原进程启动时间：' + time(operation.ownerStartedMs) + '<br>操作开始时间：' + time(operation.operationStartedMs) +
+            '<br>目标主机：' + display(operation.host) + '<br>SSH 端口：' + display(operation.port) +
+            '<br>端点修订号：' + display(operation.endpointVersion) + '<br>主机密钥指纹：' + display(operation.keyFingerprint) + '</p>';
+        const notice = '<p class="text-danger">操作进行中或结果不明时，系统会阻止重复安装。</p>' +
+            '<p>若连接中断，请保留控制机和节点现场，核对主机身份、任务进程、凭证及配置。节点在线只代表近期有心跳。</p>' +
+            '<p>只有当次安装会话能提交完成回执。无法确认结果时，请先隔离原有实例，再按配对备份恢复流程处理。</p>';
+        layer.open({type:1,title:'SSH 操作状态与现场核验',area:[Math.min(600,window.innerWidth-32)+'px','auto'],btn:['关闭'],
+            content:'<div style="padding:20px;overflow-wrap:anywhere">' + details + notice + '</div>',
+            yes:function(index){layer.close(index);}});
+    }
+
+    const installInFlight = new Set();
+    const installNeedsReview = new Set();
+
+    function installStatus(node) {
+        const state=node.sshOperationState;
+        const labels={active:'SSH 操作中',orphaned:'SSH 待核查',unconfirmed:'未核对主机密钥',unknown:'SSH 状态未知'};
+        const version=node.agentVersion ? '<span class="d-block small text-muted">Agent '+esc(node.agentVersion)+'</span>' : '';
+        if (state==='idle') return version;
+        const label=Object.prototype.hasOwnProperty.call(labels,state)?labels[state]:labels.unknown;
+        return version+'<span class="d-block small fw-semibold '+(state==='active'?'text-primary':'text-warning')+'">'+label+'</span>';
+    }
+
+    function installBlockReason(node) {
+        if (!node || !/^[1-9][0-9]*$/.test(String(node.id))) return '请先刷新节点信息';
+        if (node.enabled !== 1 || node.status === 'disabled') return '节点已停用';
+        if (node.status === 'installing' || installInFlight.has(String(node.id))) return '安装处理中，请勿重复提交';
+        if (node.sshOperationState === 'active') return '已有 SSH 操作正在执行，请稍候';
+        if (node.sshOperationState === 'unconfirmed') return '请先核对 SSH 主机密钥';
+        if (node.sshOperationState === 'orphaned') return '上次操作待核查，请查看 SSH 操作状态';
+        if (node.sshOperationState !== 'idle') return 'SSH 状态未知，请核查节点信任配置';
+        if (installNeedsReview.has(String(node.id))) return '上次提交结果待核查，请查看操作状态';
+        if (node.agentCredentialConfigured === true && (node.status !== 'online' ||
+                node.agentVersion !== '1.7.0' || node.lastError || node.portForwardWarning ||
+                !node.desiredConfigVersion || String(node.desiredConfigVersion)!==String(node.appliedConfigVersion)))
+            return '重装需要 Agent 在线、版本一致且配置同步完成';
+        if (typeof node.agentCredentialConfigured !== 'boolean' || typeof node.passwordConfigured !== 'boolean')
+            return '节点凭证状态不完整，请先刷新节点信息';
+        return '';
+    }
+
+    function installAction(node) {
+        const reason = installBlockReason(node);
+        const label = reason || (node.agentCredentialConfigured ? '同版本重装 Agent' : '安装 Agent');
+        const action = reason ? 'disabled aria-disabled="true"' : 'onclick="installNode(\'' + node.id + '\')"';
+        return '<span title="' + esc(label) + '"><button class="btn btn-white btn-icon btn-sm" type="button" ' +
+            'data-install-node="' + esc(node.id) + '" aria-label="' + esc(label) + '" ' + action +
+            '><i class="bi-cloud-download" aria-hidden="true"></i></button></span> ';
+    }
+
+    async function readSshOperation(id) {
+        const result = await sshCsrfRequest('SelfHostedNode/host-key/status', {
+            method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({id})
+        });
+        if (!result.data || !['idle','active','orphaned'].includes(result.data.state))
+            throw new Error('节点操作状态不明，请先核查');
+        return result.data;
+    }
+
+    function verifiedInstallPlan(status) {
+        const plan=status.installPlan;
+        if (!plan || typeof plan.reinstall !== 'boolean' || !/^[a-f0-9]{64}$/.test(plan.installRef || '') ||
+                !/^[a-f0-9]{64}$/.test(plan.revision || '') || !/^\d+\.\d+\.\d+$/.test(plan.agentVersion || '') ||
+                !/^https:\/\/[a-z0-9.-]+(?::[0-9]{1,5})?$/.test(plan.controlPlane || ''))
+            throw new Error(status.installBlocked || '安装材料或控制面信息不完整，请检查站点配置');
+        return plan;
+    }
+
+    function confirmInstallation(status,plan) {
+        return new Promise(resolve => {
+            let accepted=false;
+            const details='<div style="padding:18px 20px;overflow-wrap:anywhere;line-height:1.6">' +
+                '<div class="mb-2"><strong>目标节点</strong><br>'+esc(status.host)+':'+esc(String(status.port))+'</div>' +
+                '<div class="mb-2"><strong>控制面</strong><br>'+esc(plan.controlPlane)+'</div>' +
+                '<div class="mb-2"><strong>Agent '+esc(plan.agentVersion)+'</strong>' +
+                '<br><span class="text-muted small">安装材料 SHA-256</span><br><code style="word-break:break-all">'+esc(plan.revision)+'</code></div>' +
+                '<div class="text-danger">' + (plan.reinstall ?
+                    '将轮换节点凭证并重启 Agent。仅支持已核验安装记录、程序和健康状态的同版本节点。' :
+                    '将安装 Nginx 和 Agent 并启动服务。只允许使用已备份的专用空白节点。') +
+                '需要 apt、Python 3.9 以上、systemd 250 以上和 cgroup v2。操作中断后请保留现场。</div></div>';
+            layer.open({type:1,skin:'kc-install-confirm',title:plan.reinstall?'核对同版本重装':'核对首次安装',content:details,
+                area:[Math.min(window.innerWidth-32,480)+'px','auto'],maxHeight:Math.max(260,window.innerHeight-52),
+                shadeClose:false,btn:['已核对，继续','取消'],
+                yes:index=>{accepted=true;layer.close(index);},end:()=>resolve(accepted)});
+        });
+    }
+
+    function askInstallPassword() {
+        return new Promise(resolve => {
+            let selected=null;
+            layer.prompt({
+                formType:1, title:'输入节点 root SSH 密码',
+                content:'<div class="kc-ssh-field kc-ssh-password">密码仅用于本次安装，控制面不会保存。' +
+                    '<input type="password" class="layui-layer-input" autocomplete="off" ' +
+                    'aria-label="节点 root SSH 密码" placeholder="输入 SSH 密码"></div>',
+                end:() => { resolve(selected); selected=null; }
+            }, function(password,index,input) {
+                if (!password) { layer.msg('请输入 SSH 密码',{icon:2}); return; }
+                if (input && typeof input.val === 'function') input.val('');
+                selected=password;
+                layer.close(index);
+            });
+        });
+    }
+
+    async function installNode(id) {
+        const key = String(id);
+        const current = () => nodes.find(item => String(item.id) === key);
+        const initial = Object.assign({},current());
+        const reason = installBlockReason(initial);
+        if (reason) {layer.msg(reason,{icon:2});return;}
+        installInFlight.add(key);
+        let loading, submitted=false;
+        try {
+            renderNodes();
+            loading=layer.load(2);
+            const before = await readSshOperation(key);
+            if (before.state !== 'idle') throw new Error('已有操作正在进行或待核查，请查看操作状态');
+            if (!/^[a-f0-9]{64}$/.test(before.endpointRef || '') || before.host!==initial.host ||
+                    Number(before.port)!==Number(initial.sshPort))
+                throw new Error('请先核对 SSH 主机密钥及节点地址');
+            layer.close(loading);
+            loading=undefined;
+            const plan=verifiedInstallPlan(before);
+            if (plan.reinstall!==initial.agentCredentialConfigured) throw new Error('节点安装状态已变化，请刷新列表');
+            if (!await confirmInstallation(before,plan)) return;
+            const values={id:key,endpointRef:before.endpointRef,installRef:plan.installRef};
+            if (!initial.passwordConfigured) {
+                const password=await askInstallPassword();
+                if (password===null) return;
+                values.sshPassword=password;
+            }
+            loading=layer.load(2);
+            const confirmed=await readSshOperation(key);
+            const latest=current();
+            if (!latest || latest.host!==initial.host || latest.sshPort!==initial.sshPort ||
+                    latest.passwordConfigured!==initial.passwordConfigured || latest.agentCredentialConfigured!==initial.agentCredentialConfigured ||
+                    latest.enabled!==1 || latest.sshOperationState!=='idle' || ['disabled','installing'].includes(latest.status))
+                throw new Error('节点信息已变化，请刷新列表后重新核查');
+            if (confirmed.state!=='idle' || before.endpointVersion!==confirmed.endpointVersion ||
+                    before.host!==confirmed.host || before.port!==confirmed.port ||
+                    before.endpointRef!==confirmed.endpointRef)
+                throw new Error('操作状态或节点身份已变化，请先核查');
+            const next=verifiedInstallPlan(confirmed);
+            if (next.reinstall!==plan.reinstall || next.installRef!==plan.installRef || next.revision!==plan.revision ||
+                    next.controlPlane!==plan.controlPlane || next.agentVersion!==plan.agentVersion)
+                throw new Error('控制面或安装材料已变化，请重新核查');
+            submitted=true;
+            const result=await sshCsrfRequest('SelfHostedNode/install',{method:'POST',
+                headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(values)});
+            layer.msg(esc(result.message || '已提交，请核查操作状态'),{icon:1,time:5000});
+        } catch(error) {
+            let message=error.message || '无法核对节点操作状态';
+            if (submitted) {
+                let idle=false;
+                try { idle=(await readSshOperation(key)).state==='idle'; } catch (ignored) {}
+                if (!idle) {
+                    installNeedsReview.add(key);
+                    message='安装结果待核查，请先查看操作状态，勿重复提交';
+                }
+            }
+            layer.msg(esc(message),{icon:2,time:7000});
+        } finally {
+            if (loading!==undefined) layer.close(loading);
+            installInFlight.delete(key);
+            if (submitted) await loadData();
+            renderNodes();
+        }
+    }
+
+    async function setNodeStatus(id, enabled){try{const r=await sshCsrfRequest('SelfHostedNode/status',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({id,enabled})});layer.msg(r.message,{icon:1});await loadData();}catch(e){layer.msg(e.message,{icon:2});}}
+    function deleteNode(id){layer.confirm('删除后该节点将不再接收配置，确定继续吗？',{title:'删除节点'},async function(index){layer.close(index);try{const r=await sshCsrfRequest('SelfHostedNode/delete',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({id})});layer.msg(r.message,{icon:1});await loadData();}catch(e){layer.msg(e.message,{icon:2});}});}
     async function syncDns(groupId){const loading=layer.load(2);try{const r=await post('SelfHostedNode/syncDns',{groupId});layer.msg(r.message,{icon:1});await loadData();}catch(e){layer.msg(e.message,{icon:2,time:6000});}finally{layer.close(loading);}}
 
     async function openNodeDetail(id) {

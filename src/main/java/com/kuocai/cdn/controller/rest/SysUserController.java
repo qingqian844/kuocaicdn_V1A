@@ -20,6 +20,8 @@ import com.kuocai.cdn.vo.UserVo;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Scope;
+import org.springframework.dao.DataAccessException;
+import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -39,7 +41,7 @@ import java.util.List;
 @Slf4j
 @RestController
 @RequestMapping(value = "SysUser")
-@Scope(value = "session")
+@Scope(value = "request")
 public class SysUserController extends BaseController {
 
     protected final SysUserService userService;
@@ -149,13 +151,14 @@ public class SysUserController extends BaseController {
         if (Assert.notEmpty(email) && Assert.notEmpty(userService.queryUserByEmail(email))) {
             return RespResult.fail("邮箱已经注册");
         }
-        ;
         try {
-            if (userService.updateEmailVerify(loginUserId, email, code)) {
-                userService.rmCacheUser(loginUserId);
+            if (!Boolean.TRUE.equals(userService.updateEmailVerify(loginUserId, email, code))) {
+                return RespResult.fail("资料未保存，请核对后重试");
             }
         } catch (BusinessException e) {
-            throw new RuntimeException(e);
+            return RespResult.fail(e.getMessage());
+        } catch (DataAccessException | TransactionException e) {
+            return RespResult.fail("无法确认修改结果，请先核对用户及关联账户");
         }
         return RespResult.success("修改成功");
     }
@@ -181,11 +184,13 @@ public class SysUserController extends BaseController {
             return RespResult.fail("手机号已经注册");
         }
         try {
-            if (userService.updatePhoneVerify(loginUserId, phone, code)) {
-                userService.rmCacheUser(loginUserId);
+            if (!Boolean.TRUE.equals(userService.updatePhoneVerify(loginUserId, phone, code))) {
+                return RespResult.fail("资料未保存，请核对后重试");
             }
         } catch (BusinessException e) {
             return RespResult.fail(e.getMessage());
+        } catch (DataAccessException | TransactionException e) {
+            return RespResult.fail("无法确认修改结果，请先核对用户及关联账户");
         }
         return RespResult.success("绑定成功");
     }
@@ -204,9 +209,12 @@ public class SysUserController extends BaseController {
         if (Assert.isEmpty(userName)) {
             return RespResult.fail("用户名不可为空");
         }
-        SysUser updateUser = SysUser.builder().id(loginUserId).userName(userName).myWebsite(myWebsite).autoBalance(autoBalance).build();
-        if (Assert.notEmpty(userService.save(updateUser))) {
-            userService.rmCacheUser(loginUserId);
+        try {
+            userService.updateBaseInfo(loginUserId, userName, myWebsite, autoBalance);
+        } catch (BusinessException e) {
+            return RespResult.fail(e.getMessage());
+        } catch (DataAccessException | TransactionException e) {
+            return RespResult.fail("无法确认修改结果，请先核对用户及关联账户");
         }
         return RespResult.success("更新成功");
     }
@@ -295,6 +303,9 @@ public class SysUserController extends BaseController {
         if (Assert.isEmpty(userName) || Assert.isEmpty(userPwd) || Assert.isEmpty(smsCode) || Assert.isEmpty(email)) {
             return RespResult.fail("参数异常");
         }
+        if (!ValidatorUtils.isEmail(email)) {
+            return RespResult.fail("邮箱格式不正确");
+        }
         if (!ValidatorUtils.isPassword(userPwd)) {
             return RespResult.fail("密码格式不正确");
         }
@@ -333,6 +344,10 @@ public class SysUserController extends BaseController {
         if (Assert.isEmpty(userName) || Assert.isEmpty(userPwd)) {
             return RespResult.fail("用户名和密码不能为空");
         }
+        // Open edition resolves an ordinary login by phone or email only.
+        if (Long.valueOf(2L).equals(roleId) && Assert.isEmpty(email) && Assert.isEmpty(phone)) {
+            return RespResult.fail("请填写手机号或邮箱，普通用户需要用它登录");
+        }
         if (Assert.notEmpty(email) && !ValidatorUtils.isEmail(email)) {
             return RespResult.fail("邮箱格式不正确");
         }
@@ -355,10 +370,17 @@ public class SysUserController extends BaseController {
             return RespResult.fail("密码格式不正确");
         }
         try {
-            userService.addUser(userName, userPwd, email, phone, idCardNum, myWebSite, realName, roleId, flowPrice, maxDomainCount, file, null, autoBalance);
+            if (!Boolean.TRUE.equals(userService.addUserByAdmin(userName, userPwd, email, phone, idCardNum, myWebSite, realName, roleId, flowPrice, maxDomainCount, file, null, autoBalance,
+                    loginUser, request))) {
+                return RespResult.fail("未能确认新增结果，请核对用户、账户及审计记录");
+            }
             return RespResult.success("新增成功");
         } catch (BusinessException e) {
             return RespResult.fail(e.getMessage());
+        } catch (DataAccessException | TransactionException failure) {
+            // The transaction is over. A lost commit acknowledgement requires reconciliation.
+            log.error("新增用户时数据库操作异常：{}", failure.getClass().getSimpleName());
+            return RespResult.fail("无法确认新增结果，请先核对用户及账户记录再操作");
         }
     }
 
@@ -406,11 +428,13 @@ public class SysUserController extends BaseController {
             return RespResult.fail("身份证已经注册");
         }
         try {
-            if (userService.updateUser(id, userName, userPwd, email, phone, idCardNum, myWebSite, realName, roleId, flowPrice, type, null, file, autoBalance, null)) {
-                userService.rmCacheUser(loginUserId);
+            if (!Boolean.TRUE.equals(userService.updateUser(id, userName, userPwd, email, phone, idCardNum, myWebSite, realName, roleId, flowPrice, type, null, file, autoBalance, null))) {
+                return RespResult.fail("资料未保存，请核对后重试");
             }
         } catch (BusinessException e) {
-            return RespResult.fail("上传失败");
+            return RespResult.fail(e.getMessage());
+        } catch (DataAccessException | TransactionException e) {
+            return RespResult.fail("无法确认修改结果，请先核对用户及关联账户");
         }
         return RespResult.success("修改成功");
     }

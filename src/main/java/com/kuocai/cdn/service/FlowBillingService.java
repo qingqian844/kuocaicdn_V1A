@@ -6,6 +6,8 @@ import cn.hutool.core.date.DateUtil;
 import cn.hutool.core.map.MapUtil;
 import cn.hutool.core.util.ObjectUtil;
 import com.alibaba.fastjson.JSONObject;
+import com.kuocai.cdn.service.usage.*;
+import com.kuocai.cdn.service.usage.NativeUsageCaptureRequest.*;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.kuocai.cdn.api.huawei.cdn.constant.DomainStatus;
 import com.kuocai.cdn.async.SmsAsync;
@@ -43,6 +45,7 @@ import java.util.stream.Collectors;
 @Slf4j
 @Service
 public class FlowBillingService {
+    @Autowired(required=false) private NativeBillingExecutionReceiptService nativeBillingReceipts;
 
     private static final BigDecimal FLOW_MIN_BILLING_AMOUNT = BigDecimal.ONE;
     private static final BigDecimal BYTES_PER_GB = BigDecimal.valueOf(1024L).pow(3);
@@ -193,7 +196,10 @@ public class FlowBillingService {
         log.debug("getResource - userId: {}, domainNames: {}, cacheKey: {}", userId, domainNames, cacheKey);
         JedisUtil.delKey(cacheKey);
 
-        JSONObject result = cdnDomainStatisticsService.mergeAllPlatForm(userCdnDomains, start, end, "Resource", userId);
+        JSONObject result = nativeBillingReceipts != null && nativeBillingReceipts.required(userId,userCdnDomains)
+                ? cdnDomainStatisticsService.mergeAllPlatFormFresh(userCdnDomains,start,end,"Resource",userId)
+                : cdnDomainStatisticsService.mergeAllPlatForm(userCdnDomains,start,end,"Resource",userId);
+        if (nativeBillingReceipts != null && nativeBillingReceipts.required(userId,userCdnDomains)) requireNativeSummary(result,"Resource","resource_summary","access_flux_byte");
         log.debug("getResource - result from mergeAllPlatForm: {}", result);
 
         JSONObject resourceData = result != null && result.containsKey("Resource")
@@ -962,6 +968,14 @@ public class FlowBillingService {
     }
 
     public void userFlowBilling(Long userId, List<CdnDomain> userCdnDomains, DateTime start, DateTime end) {
+        if (nativeBillingReceipts == null) { userFlowBillingOwner(userId,userCdnDomains,start,end); return; }
+        NativeBillingExecutionReceiptService.Admission admission=nativeBillingReceipts.enter(userId);
+        boolean returned=false;
+        try { userFlowBillingOwner(userId,userCdnDomains,start,end); returned=true; }
+        finally { nativeBillingReceipts.finish(admission,returned); }
+    }
+
+    private void userFlowBillingOwner(Long userId, List<CdnDomain> userCdnDomains, DateTime start, DateTime end) {
         log.info("User[{}] flow billing started, domains: [{}], period: [{} -> {}]",
                 userId, toDomainNames(userCdnDomains), start, end);
         List<CdnDomain> billingDomains = routeBindingService == null
@@ -971,11 +985,18 @@ public class FlowBillingService {
                         domain -> ObjectUtil.defaultIfNull(domain.getRoute(), CdnRoute.HUAWEI.getCode()),
                         TreeMap::new,
                         Collectors.toList()));
+        if (nativeBillingReceipts != null && nativeBillingReceipts.captureRequired(userId,userCdnDomains,start.getTime(),end.getTime())) {
+            billCaptured(userId,userCdnDomains,domainsByRoute,start,end);
+            return;
+        }
+        if(nativeBillingReceipts!=null)nativeBillingReceipts.reserveLegacySourceSelection(userId,userCdnDomains,start.getTime(),end.getTime());
         Map<String, Long> observedByRoute = new LinkedHashMap<>();
+        Map<String, JSONObject> observedDtos = new LinkedHashMap<>();
         try {
             for (Map.Entry<String, List<CdnDomain>> entry : domainsByRoute.entrySet()) {
                 JSONObject resource = getResource(userId, entry.getValue(), start, end);
                 observedByRoute.put(entry.getKey(), extractUsedFlow(resource));
+                observedDtos.put(entry.getKey(), resource);
             }
         } catch (BusinessException e) {
             log.error("Failed to query flow statistics for user[{}]", userId, e);
@@ -992,6 +1013,69 @@ public class FlowBillingService {
             billingLogic.setTime(startStr);
         }
 
+        if (nativeBillingReceipts != null && nativeBillingReceipts.required(userId, userCdnDomains)) {
+            try {
+                NativeBillingExecutionReceiptService.Attempt attempt = nativeBillingReceipts.begin(userId, userCdnDomains, start.getTime(), end.getTime(), observedDtos, (ObjectUtil.defaultIfNull(billingLogic.getSummary(), 0L) > 0 || (billingLogic.getRouteSummaries() != null && billingLogic.getRouteSummaries().values().stream().anyMatch(value -> value != null && value > 0))), billingLogic.getNativeReceiptId());
+                if (!attempt.execute) return;
+                nativeBillingReceipts.execute(attempt, () -> {
+                    requireAcknowledgedNativeMongo();
+                    FlowBillingLogic current = mongoTemplate.findOne(query, FlowBillingLogic.class);
+                    if (current == null) { current = new FlowBillingLogic(); current.setUserId(userId); current.setDomains(toDomainNames(userCdnDomains)); current.setTime(startStr); }
+                    current.setNativeReceiptId(attempt.id);
+                    String outcome = settleObserved(userId, userCdnDomains, domainsByRoute, observedByRoute, current, start, end, attempt.id);
+                    return new NativeBillingExecutionReceiptService.OwnerResult(outcome, current.getId(), JSONObject.toJSONString(current));
+                });
+            } catch (Exception uncertain) { nativeBillingReceipts.uncertain(); log.error("Native retirement billing outcome held for original-owner reconciliation, user[{}]", userId, uncertain); }
+            return;
+        }
+        String nativeOutcome=settleObserved(userId, userCdnDomains, domainsByRoute, observedByRoute, billingLogic, start, end, null);
+        if (nativeBillingReceipts != null && "uncertain".equals(nativeOutcome)) nativeBillingReceipts.uncertain();
+    }
+
+    private static void requireNativeSummary(JSONObject result,String type,String summary,String metric) throws BusinessException {
+        JSONObject data=result == null ? null : result.containsKey(type) ? result.getJSONObject(type) : result;
+        JSONObject values=data == null ? null : data.getJSONObject(summary);
+        if (result == null || result.getBooleanValue("statisticsIncomplete") || values == null || !(values.get(metric) instanceof Number) || values.getBigDecimal(metric).signum() < 0) throw new BusinessException("NATIVE_RETIREMENT_STATISTICS_INCOMPLETE");
+    }
+
+    /** Resource and Visits are selected once, merged once, and reloaded from one durable batch for effects. */
+    private void billCaptured(Long user,List<CdnDomain> parents,Map<String,List<CdnDomain>> groups,DateTime start,DateTime end) {
+        List<SelectionSpec> specs=new ArrayList<>();
+        for(Map.Entry<String,List<CdnDomain>> entry:groups.entrySet())specs.add(new SelectionSpec("resource:"+entry.getKey(),Projection.RESOURCE,entry.getValue()));
+        String hour=start.toString("yyyy-MM-dd HH:mm:ss");
+        Query query=Query.query(Criteria.where("userId").is(user).and("time").is(hour));
+        boolean reserved=false;
+        try {
+            NativeUsageCaptureRequest request=nativeBillingReceipts.prepareCaptureRequest(user,parents,start,end,specs);
+            CapturedBillingStatistics replay=nativeBillingReceipts.replayCapturedInput(request);
+            CapturedBillingStatistics batch=replay==null?cdnDomainStatisticsService.captureForBilling(request):replay;
+            FlowBillingLogic prior=mongoTemplate.findOne(query,FlowBillingLogic.class);
+            if(prior==null)prior=new FlowBillingLogic();
+            NativeBillingExecutionReceiptService.Attempt attempt=nativeBillingReceipts.beginCaptured(user,parents,start.getTime(),end.getTime(),batch.batchCaptureId,(ObjectUtil.defaultIfNull(prior.getSummary(),0L)>0 || (prior.getRouteSummaries()!=null && prior.getRouteSummaries().values().stream().anyMatch(v->v!=null&&v>0))),prior.getNativeReceiptId());
+            if(!attempt.execute)return;
+            reserved=true;
+            nativeBillingReceipts.executeCaptured(attempt,batch.batchCaptureId,committed->{
+                requireAcknowledgedNativeMongo();
+                FlowBillingLogic current=mongoTemplate.findOne(query,FlowBillingLogic.class);
+                if(current==null){current=new FlowBillingLogic();current.setUserId(user);current.setDomains(toDomainNames(parents));current.setTime(hour);}
+                current.setNativeReceiptId(attempt.id);
+                Map<String,Long> observed=new LinkedHashMap<>();
+                for(String route:groups.keySet())observed.put(route,extractUsedFlow(committed.projection("resource:"+route)));
+                String outcome=settleObserved(user,parents,groups,observed,current,start,end,attempt.id,committed);
+                return new NativeBillingExecutionReceiptService.OwnerResult(outcome,current.getId(),JSONObject.toJSONString(current));
+            });
+        } catch(Exception unavailable) {
+            if(reserved)nativeBillingReceipts.uncertain();
+            else nativeBillingReceipts.captureUnavailable(user,start.getTime(),end.getTime(),unavailable.getMessage());
+            log.error("Native same-read billing held for source/original-owner reconciliation, user[{}]",user,unavailable);
+        }
+    }
+
+    private String settleObserved(Long userId, List<CdnDomain> userCdnDomains, Map<String,List<CdnDomain>> domainsByRoute, Map<String,Long> observedByRoute, FlowBillingLogic billingLogic, DateTime start, DateTime end, String receiptId) {
+        return settleObserved(userId,userCdnDomains,domainsByRoute,observedByRoute,billingLogic,start,end,receiptId,null);
+    }
+
+    private String settleObserved(Long userId, List<CdnDomain> userCdnDomains, Map<String,List<CdnDomain>> domainsByRoute, Map<String,Long> observedByRoute, FlowBillingLogic billingLogic, DateTime start, DateTime end, String receiptId, CapturedBillingStatistics captured) {
         long observedFlow = observedByRoute.values().stream().mapToLong(Long::longValue).sum();
         Map<String, Long> billedByRoute = initializeRouteSummaries(billingLogic, observedByRoute);
         long billedFlow = billedByRoute.values().stream().mapToLong(Long::longValue).sum();
@@ -1001,10 +1085,10 @@ public class FlowBillingService {
         if (observedFlow <= 0L) {
             billingLogic.setPromise("pending");
             billingLogic.setUpdateTime(KuocaiDateUtil.getCurrentTime());
-            mongoTemplate.save(billingLogic);
+            saveBillingLogic(billingLogic, receiptId != null);
             log.info("User[{}] statistics are not ready for [{} -> {}], keeping task pending",
                     userId, start, end);
-            return;
+            return "awaiting_data";
         }
 
         boolean hasIncrementalFlow = observedByRoute.entrySet().stream()
@@ -1012,14 +1096,14 @@ public class FlowBillingService {
         if (!hasIncrementalFlow) {
             billingLogic.setPromise("resolved");
             billingLogic.setUpdateTime(KuocaiDateUtil.getCurrentTime());
-            mongoTemplate.save(billingLogic);
+            saveBillingLogic(billingLogic, receiptId != null);
             log.info("User[{}] observed flow[{}] has already been billed[{}]",
                     userId, observedFlow, billedFlow);
-            return;
+            return "accounted";
         }
 
         billingLogic.setPromise("pending");
-        mongoTemplate.save(billingLogic);
+        saveBillingLogic(billingLogic, receiptId != null);
         long totalIncrementalFlow = 0L;
         for (Map.Entry<String, Long> entry : observedByRoute.entrySet()) {
             String route = entry.getKey();
@@ -1034,25 +1118,34 @@ public class FlowBillingService {
             } catch (Exception e) {
                 billingLogic.setPromise("rejected");
                 billingLogic.setUpdateTime(KuocaiDateUtil.getCurrentTime());
-                mongoTemplate.save(billingLogic);
+                saveBillingLogic(billingLogic, receiptId != null);
                 log.error("User[{}] route[{}] flow billing failed", userId, route, e);
-                return;
+                return "uncertain";
             }
             totalIncrementalFlow += incrementalFlow;
             billedByRoute.put(route, routeObserved);
             billingLogic.setRouteSummaries(new LinkedHashMap<>(billedByRoute));
             billingLogic.setSummary(billedByRoute.values().stream().mapToLong(Long::longValue).sum());
             billingLogic.setUpdateTime(KuocaiDateUtil.getCurrentTime());
-            mongoTemplate.save(billingLogic);
+            saveBillingLogic(billingLogic, receiptId != null);
         }
 
         billingLogic.setRouteSummaries(new LinkedHashMap<>(billedByRoute));
         billingLogic.setSummary(billedByRoute.values().stream().mapToLong(Long::longValue).sum());
         billingLogic.setPromise("resolved");
         billingLogic.setUpdateTime(KuocaiDateUtil.getCurrentTime());
-        mongoTemplate.save(billingLogic);
+        saveBillingLogic(billingLogic, receiptId != null);
         log.info("User[{}] flow billing finished, incremental flow: {}, routes: {}",
                 userId, totalIncrementalFlow, observedByRoute);
+        return "accounted";
+    }
+
+    private void saveBillingLogic(FlowBillingLogic logic, boolean requireReceipt) {
+        FlowBillingLogic saved = mongoTemplate.save(logic);
+        if (requireReceipt && (saved == null || saved.getId() == null || logic.getId() == null)) throw new IllegalStateException("NATIVE_MONGO_WRITE_ACK_REQUIRED");
+    }
+    private void requireAcknowledgedNativeMongo() {
+        NativeBillingExecutionReceiptService.requireAcknowledgedMongo(mongoTemplate,"flow_billing_logic","flow_billing_carry");
     }
 
     static Map<String, Long> initializeRouteSummaries(FlowBillingLogic billingLogic,
@@ -1089,6 +1182,16 @@ public class FlowBillingService {
      */
     @Transactional(rollbackFor = Exception.class)
     public void flowStatement(List<CdnDomain> userCdnDomains, Long totalUse, Long userId, DateTime start, DateTime end) throws BusinessException {
+        if (nativeBillingReceipts != null && !nativeBillingReceipts.admitted(userId)) {
+            if (nativeBillingReceipts.hasRetirement(userId)) throw new IllegalStateException("NATIVE_RETIREMENT_REQUIRES_ORIGINAL_BATCH_RECEIPT");
+            NativeBillingExecutionReceiptService.Admission admission=nativeBillingReceipts.enter(userId);
+            boolean returned=false;
+            try { flowStatement(userCdnDomains,totalUse,userId,start,end); returned=true; }
+            finally { nativeBillingReceipts.finish(admission,returned); }
+            return;
+        }
+        if (nativeBillingReceipts != null) nativeBillingReceipts.requireStatementAdmission(userId,start.getTime(),end.getTime());
+
         if (openSourceMeteredBillingEnabled()) {
             flowStatementByMeteredBalance(userCdnDomains, totalUse, userId, start, end);
             return;

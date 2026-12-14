@@ -1,0 +1,419 @@
+{
+  "protocol": "kc-nginx-body-io-jsonl-v1",
+  "state": "implementation candidate, not a source verification certificate",
+  "nginxVersion": "1.28.0",
+  "record": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "acceptedBytes",
+      "assignmentId",
+      "attemptCacheClass",
+      "attemptId",
+      "bootId",
+      "cacheAttribution",
+      "cacheClass",
+      "cacheFinal",
+      "cachePeerBytes",
+      "clockEpoch",
+      "clockErrorNs",
+      "configRevision",
+      "coverageFromMonoNs",
+      "coverageFromUtcMs",
+      "coverageToMonoNs",
+      "coverageToUtcMs",
+      "direction",
+      "edgeBytes",
+      "flushedThroughHash",
+      "flushedThroughSeq",
+      "generationId",
+      "hash",
+      "hostEpoch",
+      "http2StreamId",
+      "ioKind",
+      "isMain",
+      "mainRequestId",
+      "monoNs",
+      "nodeId",
+      "originBytes",
+      "originalLogUtcMs",
+      "peer",
+      "peerRole",
+      "pid",
+      "prevHash",
+      "producerBuildSha",
+      "profileId",
+      "reason",
+      "requestId",
+      "schemaVersion",
+      "scopeCount",
+      "scopeInventorySha",
+      "seq",
+      "slice",
+      "startTicks",
+      "streamId",
+      "terminalClockEpoch",
+      "terminalClockErrorNs",
+      "terminalObservedMonoNs",
+      "terminalObservedUtcMs",
+      "terminalObservedUtcNs",
+      "terminalStatus",
+      "type",
+      "utcMs",
+      "utcNs",
+      "writerId"
+    ],
+    "properties": {
+      "acceptedBytes": {
+        "type": "string",
+        "default": "0",
+        "pattern": "^(0|[1-9][0-9]*)$"
+      },
+      "assignmentId": {
+        "type": "string",
+        "default": ""
+      },
+      "attemptCacheClass": {
+        "type": "string",
+        "default": "",
+        "enum": [
+          "PENDING",
+          "UNKNOWN",
+          "NOT_APPLICABLE",
+          "MISS",
+          "BYPASS",
+          "EXPIRED",
+          "STALE",
+          "UPDATING",
+          "REVALIDATED",
+          "HIT",
+          "SCARCE"
+        ]
+      },
+      "attemptId": {
+        "type": "string",
+        "default": ""
+      },
+      "bootId": {
+        "type": "string",
+        "default": ""
+      },
+      "cacheAttribution": {
+        "type": "string",
+        "default": "",
+        "const": "main-request-class"
+      },
+      "cacheClass": {
+        "type": "string",
+        "default": "",
+        "enum": [
+          "PENDING",
+          "UNKNOWN",
+          "NOT_APPLICABLE",
+          "MISS",
+          "BYPASS",
+          "EXPIRED",
+          "STALE",
+          "UPDATING",
+          "REVALIDATED",
+          "HIT",
+          "SCARCE"
+        ]
+      },
+      "cacheFinal": {
+        "type": "boolean",
+        "default": false
+      },
+      "cachePeerBytes": {
+        "type": "string",
+        "default": "0",
+        "pattern": "^(0|[1-9][0-9]*)$"
+      },
+      "clockEpoch": {
+        "type": "string",
+        "default": ""
+      },
+      "clockErrorNs": {
+        "type": "string",
+        "default": "0",
+        "pattern": "^(0|[1-9][0-9]*)$"
+      },
+      "configRevision": {
+        "type": "string",
+        "default": ""
+      },
+      "coverageFromMonoNs": {
+        "type": "string",
+        "default": "0",
+        "pattern": "^(0|[1-9][0-9]*)$"
+      },
+      "coverageFromUtcMs": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991,
+        "default": 0
+      },
+      "coverageToMonoNs": {
+        "type": "string",
+        "default": "0",
+        "pattern": "^(0|[1-9][0-9]*)$"
+      },
+      "coverageToUtcMs": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991,
+        "default": 0
+      },
+      "direction": {
+        "type": "string",
+        "default": "",
+        "enum": [
+          "",
+          "edge",
+          "origin",
+          "cache-peer"
+        ]
+      },
+      "edgeBytes": {
+        "type": "string",
+        "default": "0",
+        "pattern": "^(0|[1-9][0-9]*)$"
+      },
+      "flushedThroughHash": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$",
+        "default": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "flushedThroughSeq": {
+        "type": "string",
+        "default": "0",
+        "pattern": "^(0|[1-9][0-9]*)$"
+      },
+      "generationId": {
+        "type": "string",
+        "default": ""
+      },
+      "hash": {
+        "type": "string",
+        "default": "0000000000000000000000000000000000000000000000000000000000000000",
+        "pattern": "^[a-f0-9]{64}$"
+      },
+      "hostEpoch": {
+        "type": "string",
+        "default": ""
+      },
+      "http2StreamId": {
+        "type": "string",
+        "default": ""
+      },
+      "ioKind": {
+        "type": "string",
+        "default": "",
+        "enum": [
+          "",
+          "writev",
+          "sendfile",
+          "ssl_write",
+          "ssl_sendfile",
+          "recv",
+          "readv",
+          "ssl_read"
+        ]
+      },
+      "isMain": {
+        "type": "boolean",
+        "default": false
+      },
+      "mainRequestId": {
+        "type": "string",
+        "default": ""
+      },
+      "monoNs": {
+        "type": "string",
+        "default": "0",
+        "pattern": "^(0|[1-9][0-9]*)$"
+      },
+      "nodeId": {
+        "type": "string",
+        "default": ""
+      },
+      "originBytes": {
+        "type": "string",
+        "default": "0",
+        "pattern": "^(0|[1-9][0-9]*)$"
+      },
+      "originalLogUtcMs": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991,
+        "default": 0
+      },
+      "peer": {
+        "type": "string",
+        "default": ""
+      },
+      "peerRole": {
+        "type": "string",
+        "default": "",
+        "enum": [
+          "",
+          "origin",
+          "cache-peer",
+          "UNKNOWN"
+        ]
+      },
+      "pid": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991,
+        "default": 0
+      },
+      "prevHash": {
+        "type": "string",
+        "default": "0000000000000000000000000000000000000000000000000000000000000000",
+        "pattern": "^[a-f0-9]{64}$"
+      },
+      "producerBuildSha": {
+        "type": "string",
+        "default": "0000000000000000000000000000000000000000000000000000000000000000",
+        "pattern": "^[a-f0-9]{64}$"
+      },
+      "profileId": {
+        "type": "string",
+        "default": "",
+        "const": "self-hosted-body-io-v1"
+      },
+      "reason": {
+        "type": "string",
+        "default": ""
+      },
+      "requestId": {
+        "type": "string",
+        "default": ""
+      },
+      "schemaVersion": {
+        "type": "string",
+        "default": "",
+        "const": "1"
+      },
+      "scopeCount": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991,
+        "default": 0
+      },
+      "scopeInventorySha": {
+        "type": "string",
+        "default": "0000000000000000000000000000000000000000000000000000000000000000",
+        "pattern": "^[a-f0-9]{64}$"
+      },
+      "seq": {
+        "type": "string",
+        "default": "0",
+        "pattern": "^(0|[1-9][0-9]*)$"
+      },
+      "slice": {
+        "type": "string",
+        "default": ""
+      },
+      "startTicks": {
+        "type": "string",
+        "default": "0",
+        "pattern": "^(0|[1-9][0-9]*)$"
+      },
+      "streamId": {
+        "type": "string",
+        "default": ""
+      },
+      "terminalClockEpoch": {
+        "type": "string",
+        "default": ""
+      },
+      "terminalClockErrorNs": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]*)$",
+        "default": "0"
+      },
+      "terminalObservedMonoNs": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]*)$",
+        "default": "0"
+      },
+      "terminalObservedUtcMs": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991,
+        "default": 0
+      },
+      "terminalObservedUtcNs": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]*)$",
+        "default": "0"
+      },
+      "terminalStatus": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991,
+        "default": 0
+      },
+      "type": {
+        "type": "string",
+        "default": "",
+        "enum": [
+          "worker-start",
+          "scope-open",
+          "worker-ready",
+          "checkpoint",
+          "request-start",
+          "attempt-start",
+          "body-event",
+          "attempt-end",
+          "cache-classified",
+          "request-end",
+          "io-discard",
+          "source-gap",
+          "clock-discontinuity",
+          "scope-close",
+          "worker-exit"
+        ]
+      },
+      "utcMs": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991,
+        "default": 0
+      },
+      "utcNs": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]*)$",
+        "default": "0"
+      },
+      "writerId": {
+        "type": "string",
+        "default": ""
+      }
+    }
+  },
+  "scopePlacement": "six top-level fields generationId,assignmentId,streamId,hostEpoch,configRevision,nodeId; empty strings only on worker-wide control records",
+  "filename": "body-io.<pid>.<startTicks>.<nonce32hex>.jsonl",
+  "writerId": "<Linux boot_id>:<decimal pid>:<proc startTicks>:<nonce32hex>",
+  "closedSidecar": "<journal filename>.closed; only written after worker-exit JSONL fsync; canonical object {finalHash,finalSeq,scopeCount,scopeInventorySha,writerId}; fsync temp then rename then fsync directory",
+  "hash": {
+    "algorithm": "SHA-256",
+    "encoding": "UTF-8 ASCII subset",
+    "canonical": "All record keys present, lexicographic ASCII key ordering, compact JSON, no whitespace/float; strings ASCII JSON escaping. Serialize with hash property completely omitted, including prevHash; hash=lowercase hex SHA256(bytes). Serialize full sorted object and append exactly LF.",
+    "firstSeq": "1",
+    "seqType": "canonical unsigned decimal string",
+    "firstPrevHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "sourceScopeInventory": "scope-open at worker init for each distinct actually-loaded six-field scope, before worker-ready; sorted canonical array of six-field objects ordered by assignmentId; scopeCount and SHA256 of that exact array on every row; no implicit request-based scope discovery",
+  "coverage": "worker-ready starts fromUtcMs/fromMonoNs; checkpoints carry the same start and actual observation toUtcMs/toMonoNs. All loaded scopes share the checkpoint and inventory. Each scope closes at normal worker exit. Clock discontinuity or journal/identity/inventory gaps invalidate affected coverage. Absence of bytes is only proven by complete fixed writer cohorts and continuous durable checkpoints, not by EOF.",
+  "durability": "checkpoint/scope-close/worker-exit flush prior records before emitting, report prior flushedThroughSeq/hash, then fsync own row. Exit sidecar references final exit row hash/seq, so no self-referential terminal hash. Agent must also have observed exact bootId/pid/startTicks/executable SHA while alive and later prove that identity is gone; normal exit row alone is insufficient.",
+  "requests": "request-start and terminal request-end exist per actual request; isMain true only r==r.main. Only main request-end counts requests/hits once. Actual originalLogUtcMs comes from LOG_PHASE ngx_timeofday sec*1000+msec, the same cached source as original R7 $msec, without updating that clock; this field preserves the original billing-window count time. terminalObservedUtcNs/terminalObservedUtcMs/terminalObservedMonoNs/terminalClockEpoch/terminalClockErrorNs separately preserve the actual original LOG_PHASE realtime/monotonic sampling tuple, not a synthetic ms*1e6 timestamp. End emission waits until all retained TLS/origin/child references close, retaining both the original count time and actual later current utcMs/utcNs/monoNs emission tuple. End has exact edgeBytes/originBytes/cachePeerBytes counters and terminalStatus. Missing/unknown/conflicting classification/end remains incomplete. Closed counters only cross-check event bytes and never replace body event timestamps; no backdated finality. Independent Linux original-log oracle remains required.",
+  "cache": "body-event cacheClass=PENDING. Only stable terminal main cache-classified/cacheFinal true associates earlier mainRequestId body events. Hit classes HIT,STALE,UPDATING,REVALIDATED. Main MISS remains not-hit even if child HIT. Unknown/contradictory/missing classification is incomplete; no compressed-byte proportional allocation. NOT_APPLICABLE is only an actual local/no-cache upstream path, with explicit reason. attemptCacheClass records actual per-attempt cache status independently.",
+  "body": "acceptedBytes positive decimal string only on body-event. Edge only positive writev/sendfile/SSL_write/SSL_sendfile return prefixes; headers/chunk/frame framing excluded. SSL buffer-copy is not acceptance. Origin body decoded from each positive recv/readv/SSL_read application-data result by strict HTTP1 framing, before buffering/tempfiles/downstream cancellation. HTTP1 upstream is the actual nginx 1.28 proxy protocol; HTTP2 client DATA payload supported. No TLS/TCP/NIC/ACK claim.",
+  "time": "CLOCK_REALTIME before and after CLOCK_MONOTONIC sampled directly after positive I/O; utcMs midpoint floor, monoNs actual string, clockErrorNs half realtime sampling interval rounded up. clockEpoch per writer changes on >=1ms realtime-minus-monotonic discontinuity; measured sampling error is not a trusted cross-node clock attestation. All chain prefixes from one return share its sample. utcNs preserves the actual sampled realtime midpoint nanoseconds, never utcMs*1e6; utcMs=floor(utcNs/1e6). terminalObservedUtcNs preserves the actual original log-phase tuple.",
+  "window": "[a,b) selects body-event observation utcMs only; floor(utcMs/1000) buckets; same canonical generation/node cohorts sum same bucket, then bytes*8 with fixed1000ms denominator and max. Partial window never prorates. Writes crossing boundaries belong entirely to return observation.",
+  "binary": "producerBuildSha pins source tar+patch+module+build profile manifest, never executable bytes. Agent independently attests /proc/pid/exe SHA with live bootId/pid/startTicks and persists it. No observed live identity means pending.",
+  "cachePeerRole": "kc_body_io_peer_role cache-peer tags the entire controlled relay location, including its actual DNS-resolved peer addresses. Optional literal kc_body_io_cache_peer lists are strict: any unmatched actual peer emits source-gap peerRole UNKNOWN and its body cannot become origin bytes."
+}

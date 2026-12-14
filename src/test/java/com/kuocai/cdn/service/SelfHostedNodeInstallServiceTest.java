@@ -1,14 +1,27 @@
 package com.kuocai.cdn.service;
 
 import com.kuocai.cdn.entity.SelfHostedNode;
+import com.kuocai.cdn.exception.BusinessException;
+import com.jcraft.jsch.ChannelExec;
+import com.jcraft.jsch.Session;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Date;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class SelfHostedNodeInstallServiceTest {
 
@@ -21,10 +34,56 @@ class SelfHostedNodeInstallServiceTest {
         assertTrue(command.contains("mirrors.aliyun.com/centos-vault/7.9.2009"));
         assertTrue(command.contains("mirrors.aliyun.com/epel-archive/7/$basearch"));
         assertTrue(command.contains("--disablerepo='*' --enablerepo='kuocai-centos7-*'"));
-        assertTrue(command.contains("/var/run/kuocai-edge-install.lock"));
-        assertTrue(command.contains("another Agent installation is already running"));
         assertTrue(command.contains("rpm -q ca-certificates"));
         assertTrue(command.contains("--setopt=timeout=30"));
+    }
+
+    private static String installLockResource() throws Exception {
+        try (InputStream input = SelfHostedNodeInstallService.class.getClassLoader()
+                .getResourceAsStream("self-hosted/kuocai-install-lock.sh")) {
+            assertNotNull(input, "the target lock resource must be packaged");
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[4096];
+            for (int n; (n = input.read(buffer)) != -1;) out.write(buffer, 0, n);
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
+    @Test
+    void targetLeaseAcquiresPackagedLockBeforeReadyAndVerifiedCoordinator() throws Exception {
+        String fragment = installLockResource();
+        String nonce = "0123456789abcdef0123456789abcdef";
+        String script = RemoteInstallLease.bootstrap(fragment, nonce);
+        int acquireFunction = script.indexOf("kc_lock_acquire() {");
+        int releaseFunction = script.indexOf("kc_lock_release() {");
+        assertTrue(acquireFunction >= 0 && releaseFunction > acquireFunction);
+        String acquire = script.substring(acquireFunction, releaseFunction);
+        assertTrue(acquire.contains("if ! mkdir -- \"$KC_LOCK_DIR\" 2>/dev/null; then\n    return 23"));
+        assertFalse(acquire.contains("rm "), "a busy lock must not be deleted and reclaimed");
+        int trap = script.indexOf("trap kc_cleanup EXIT");
+        int lock = script.indexOf("kc_lock_acquire '/run/kuocai-edge-install.lock' || exit $?");
+        int ready = script.indexOf("READY " + nonce);
+        int commit = script.indexOf("read -r -t 120 op verify extra");
+        int install = script.indexOf("exec /usr/bin/python3 -I -B");
+        assertTrue(script.contains(fragment), "the packaged fragment must be used verbatim");
+        assertTrue(trap >= 0 && lock > trap && ready > lock && commit > ready && install > commit);
+    }
+
+    @Test
+    void targetLeaseRejectsClosedLockBeforeAnyUploadOrCommit() throws Exception {
+        Session session = mock(Session.class);
+        ChannelExec exec = mock(ChannelExec.class);
+        ByteArrayOutputStream control = new ByteArrayOutputStream();
+        when(session.openChannel("exec")).thenReturn(exec);
+        when(exec.getInputStream()).thenReturn(new ByteArrayInputStream(new byte[0]));
+        when(exec.getOutputStream()).thenReturn(control);
+        when(exec.isClosed()).thenReturn(true);
+        assertThrows(BusinessException.class, () -> RemoteInstallLease.openWithNonce(
+                session, installLockResource(),
+                "0123456789abcdef0123456789abcdef"));
+        verify(session, never()).openChannel("sftp");
+        verify(exec).disconnect();
+        assertEquals(0, control.size(), "no COMMIT may be written without READY");
     }
 
     @Test

@@ -14,6 +14,10 @@ import com.kuocai.cdn.config.SystemConfig;
 import com.kuocai.cdn.constant.KuoCaiConstants;
 import com.kuocai.cdn.constant.UserConstants;
 import com.kuocai.cdn.dao.SysUserDao;
+import com.kuocai.cdn.dao.OperationLogDao;
+import com.kuocai.cdn.aspect.AuditArguments;
+import org.springframework.dao.DataRetrievalFailureException;
+import org.springframework.web.context.request.RequestContextHolder;
 import com.kuocai.cdn.dto.UserRecordDTO;
 import com.kuocai.cdn.dto.datatable.DataTableColumn;
 import com.kuocai.cdn.dto.datatable.DataTableOrder;
@@ -30,12 +34,13 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpSession;
 import java.math.BigDecimal;
-import java.net.UnknownHostException;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -70,6 +75,12 @@ public class SysUserService extends BaseService<SysUser> {
 
     @Autowired
     private SysUserAccountService accountService;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
+
+    @Autowired
+    private OperationLogDao operationLogDao;
 
     @Value("${minio.bucketName}")
     private String bucketName;
@@ -217,11 +228,11 @@ public class SysUserService extends BaseService<SysUser> {
                 // 保存登录设备记录
                 loginDeviceService.saveLoginDevice(userId, request);
             } catch (Exception e) {
-                log.error("保存登录设备记录失败！{}", e.getMessage());
+                log.warn("保存登录设备记录失败：{}", e.getClass().getSimpleName());
             }
             // 更新登录信息
             updateLoginInfo(userId, request);
-            log.info("用户登录成功，账户：{}", userAccount);
+            log.info("用户登录成功，用户ID：{}", userId);
             return token;
         }
         throw new BusinessException("请检查账号密码是否输入正确").log();
@@ -233,7 +244,7 @@ public class SysUserService extends BaseService<SysUser> {
     public SysUser queryByPhone(String phone) {
         List<SysUser> sysUsers = queryByObj(SysUser.builder().phone(phone).build());
         if (Assert.isEmpty(sysUsers)) {
-            log.warn("不存在的手机号：{}", phone);
+            log.warn("未匹配到手机号");
             return null;
         }
         return sysUsers.get(0);
@@ -245,7 +256,7 @@ public class SysUserService extends BaseService<SysUser> {
     public SysUser queryByEmail(String email) {
         List<SysUser> sysUsers = queryByObj(SysUser.builder().email(email).build());
         if (Assert.isEmpty(sysUsers)) {
-            log.warn("不存在的邮箱：{}", email);
+            log.warn("未匹配到邮箱");
             return null;
         }
         return sysUsers.get(0);
@@ -257,7 +268,7 @@ public class SysUserService extends BaseService<SysUser> {
     public SysUser queryByUserName(String userName) {
         List<SysUser> sysUsers = queryByObj(SysUser.builder().userName(userName).build());
         if (Assert.isEmpty(sysUsers)) {
-            log.warn("不存在的用户名：{}", userName);
+            log.warn("未匹配到用户名");
             return null;
         }
         return sysUsers.get(0);
@@ -347,12 +358,7 @@ public class SysUserService extends BaseService<SysUser> {
     }
 
     public void updateLoginInfo(Long id, HttpServletRequest request) {
-        String ip = "";
-        try {
-            ip = BrowserUtils.getIp(request);
-        } catch (UnknownHostException e) {
-            ip = "未知IP";
-        }
+        String ip = BrowserUtils.getIp(request);
         SysUser sysUser = SysUser.builder().id(id).lastLoginTime(new Date()).lastLoginIp(ip).build();
         JedisUtil.delKey("user:" + id);
         save(sysUser);
@@ -393,9 +399,8 @@ public class SysUserService extends BaseService<SysUser> {
             throw new BusinessException("验证码不正确");
         }
         SysUser sysUser = SysUser.builder().id(userId).email(email).build();
-        save(sysUser);
-        log.info("更新用户邮箱，目标用户[{}]，最新邮箱[{}]", userId, email);
-        JedisUtil.delKey("user:" + userId);
+        editIdentity(sysUser, false);
+        log.info("已更新用户邮箱，用户ID[{}]", userId);
         return true;
     }
 
@@ -417,9 +422,8 @@ public class SysUserService extends BaseService<SysUser> {
             throw new BusinessException("验证码不正确");
         }
         SysUser sysUser = SysUser.builder().id(userId).phone(phone).build();
-        save(sysUser);
-        log.info("更新用户手机号，目标用户[{}]，最新手机号[{}]", userId, phone);
-        JedisUtil.delKey("user:" + userId);
+        editIdentity(sysUser, false);
+        log.info("已更新用户手机号，用户ID[{}]", userId);
         return true;
     }
 
@@ -593,11 +597,8 @@ public class SysUserService extends BaseService<SysUser> {
         String pwdSalt = null;
         // 获取密码盐
         SysUser user = SysUser.builder().userName(userName).userPwd(ciphertext).phone(phone).pwdSalt(pwdSalt).img(resolveDefaultAvatar()).status(UserConstants.STATUS).maxDomainCount(SystemConfig.websiteBaseConfig.getMaxDomainCount()).flowPrice(SystemConfig.websiteBaseConfig.getDefaultFlowPrice()).roleId(UserConstants.ROLE_ID).autoBalance(1).route(resolveDefaultUserRoute()).enableOverseas(0).enableGlobal(0).build();
-        SysUser userInfo = save(user);
-        // 新增一个账户表
-        Long userId = userInfo.getId();
-        accountService.createNewAccount(userId, userName);
-        log.info("用户注册成功，用户名：[{}]，手机号：[{}]", userName, phone);
+        persistNewUser(user, null);
+        log.info("用户注册成功");
         return user;
     }
 
@@ -617,11 +618,8 @@ public class SysUserService extends BaseService<SysUser> {
         String pwdSalt = null;
         // 获取密码盐
         SysUser user = SysUser.builder().route(resolveDefaultUserRoute()).userName(userName).userPwd(ciphertext).email(email).pwdSalt(pwdSalt).img(resolveDefaultAvatar()).status(UserConstants.STATUS).maxDomainCount(SystemConfig.websiteBaseConfig.getMaxDomainCount()).flowPrice(SystemConfig.websiteBaseConfig.getDefaultFlowPrice()).roleId(UserConstants.ROLE_ID).autoBalance(1).enableOverseas(0).enableGlobal(0).build();
-        SysUser userInfo = save(user);
-        // 新增一个账户表
-        Long userId = userInfo.getId();
-        accountService.createNewAccount(userId, userName);
-        log.info("用户注册成功，用户名：[{}]，电子邮箱：[{}]", userName, email);
+        persistNewUser(user, null);
+        log.info("用户注册成功");
         return user;
     }
 
@@ -629,13 +627,55 @@ public class SysUserService extends BaseService<SysUser> {
      * 新增用户
      */
     public Boolean addUser(String userName, String userPwd, String email, String phone, String idCardNum, String myWebSite, String realName, Long roleId, BigDecimal flowPrice, Integer maxDomainCount, MultipartFile file, Long agentLevelId, Integer autoBalance) throws BusinessException {
+        // Preserve non-servlet provisioning. HTTP requests must provide an authenticated administrator.
+        if (RequestContextHolder.getRequestAttributes() != null) {
+            throw new BusinessException("请使用已认证的管理员建号入口");
+        }
+        return insertNewUser(userName, userPwd, email, phone, idCardNum, myWebSite, realName, roleId, flowPrice, maxDomainCount, file, agentLevelId, autoBalance, null);
+    }
+
+    /** Keep the existing controller signature and persist only bounded, non-secret audit facts. */
+    public Boolean addUserByAdmin(String userName, String userPwd, String email, String phone, String idCardNum, String myWebSite, String realName, Long roleId, BigDecimal flowPrice, Integer maxDomainCount, MultipartFile file, Long agentLevelId, Integer autoBalance,
+                                  SysUser actor, HttpServletRequest source) throws BusinessException {
+        if (actor == null || actor.getId() == null || actor.getId() <= 0L || !Long.valueOf(1L).equals(actor.getRoleId())
+                || Assert.isEmpty(actor.getUserName()) || source == null) {
+            throw new BusinessException("管理员身份未能确认，请重新登录");
+        }
+        javax.servlet.http.HttpSession current = source.getSession(false);
+        Object sessionActor = current == null ? null : current.getAttribute("loginUser");
+        if (!(sessionActor instanceof SysUser) || !actor.getId().equals(((SysUser) sessionActor).getId())
+                || !Long.valueOf(1L).equals(((SysUser) sessionActor).getRoleId())) {
+            throw new BusinessException("管理员会话与当前操作人不一致，请重新登录");
+        }
+        OperationLog audit = new OperationLog();
+        audit.setUserId(actor.getId());
+        audit.setUserName(actor.getUserName());
+        audit.setIp(BrowserUtils.getIp(source));
+        audit.setModule("账户管理");
+        audit.setOpDescribe("管理员添加用户");
+        audit.setMethod("com.kuocai.cdn.controller.rest.SysUserController.addUser");
+        audit.setUrl("/SysUser/addUser");
+        audit.setRequest(AuditArguments.adminCreation(roleId, file != null));
+        audit.setResponse("SUCCESS");
+        return insertNewUser(userName, userPwd, email, phone, idCardNum, myWebSite, realName, roleId, flowPrice, maxDomainCount, file, agentLevelId, autoBalance, audit);
+    }
+
+    private Boolean insertNewUser(String userName, String userPwd, String email, String phone, String idCardNum, String myWebSite, String realName, Long roleId, BigDecimal flowPrice, Integer maxDomainCount, MultipartFile file, Long agentLevelId, Integer autoBalance,
+                                  OperationLog audit) throws BusinessException {
+        // Authentication loads the role by ID and needs its code before issuing a token.
+        SysRole selectedRole = roleId == null ? null : roleService.queryById(roleId);
+        if (selectedRole == null || selectedRole.getRoleCode() == null
+                || selectedRole.getRoleCode().trim().isEmpty()) {
+            throw new BusinessException("请选择有效的用户角色");
+        }
         ensureSingleAdmin(roleId, null);
         String path = "";
         try {
             String upload = ossClient.upload(file);
             path = Assert.isEmpty(upload) ? resolveDefaultAvatar() : upload;
         } catch (Exception e) {
-            throw new BusinessException("上传头像失败，{}", e.getMessage()).setCause(e).log();
+            log.warn("新增用户时上传头像失败：{}", e.getClass().getSimpleName());
+            throw new BusinessException("上传头像失败").setCause(e);
         }
         // 如果有身份证则是认真状态
         String status = "";
@@ -656,11 +696,118 @@ public class SysUserService extends BaseService<SysUser> {
         String ciphertext = PasswordUtils.hash(userPwd);
         String pwdSalt = null;
         SysUser user = SysUser.builder().route(SupportedVendorUtils.defaultVendor()).userName(userName).img(path).userPwd(ciphertext).pwdSalt(pwdSalt).phone(phone).email(email).myWebsite(myWebSite).realName(realName).idCardNum(idCardNum).flowPrice(flowPrice).maxDomainCount(maxDomainCount).roleId(roleId).status(status).autoBalance(autoBalance).build();
-        SysUser userInfo = save(user);
-        // 新增一个账户表
-        Long userId = userInfo.getId();
-        accountService.createNewAccount(userId, userName);
+        persistNewUser(user, audit);
         return true;
+    }
+
+    /**
+     * Password hashing and avatar I/O are complete before the transaction starts.
+     * The original user table has no unique login index. Serialize all creators in
+     * this database on the first role row, including self registration. Do not lock
+     * the user table or rely on a process-local monitor. The lock lives to commit.
+     */
+    private void persistNewUser(SysUser user, OperationLog audit) throws BusinessException {
+        TransactionTemplate write = new TransactionTemplate(transactionManager);
+        write.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
+        String rejection = write.execute(tx -> {
+            if (!lockIdentityWriters() || !lockValidRole(user.getRoleId())) return "请选择有效的用户角色";
+            String conflict = identityConflict(user, null);
+            if (conflict != null) return conflict;
+            SysUser saved = save(user);
+            accountService.createNewAccount(saved.getId(), user.getUserName());
+            if (audit != null) {
+                audit.setId(cn.hutool.core.util.IdUtil.getSnowflake().nextId());
+                if (operationLogDao.insert(audit) != 1) {
+                    throw new DataRetrievalFailureException("未能保存建号审计");
+                }
+            }
+            return null;
+        });
+        if (rejection != null) throw new BusinessException(rejection);
+    }
+
+    private boolean lockIdentityWriters() {
+        return !roleService.queryByWrapper(new QueryWrapper<SysRole>()
+                .select("id").orderByAsc("id").last("LIMIT 1 FOR UPDATE")).isEmpty();
+    }
+
+    private boolean lockValidRole(Long roleId) {
+        if (roleId == null) return false;
+        List<SysRole> roles = roleService.queryByWrapper(new QueryWrapper<SysRole>()
+                .select("id", "role_code").eq("id", roleId).last("FOR UPDATE"));
+        return roles.size() == 1 && roles.get(0).getRoleCode() != null && !roles.get(0).getRoleCode().trim().isEmpty();
+    }
+
+    /** Recheck the resulting identity under the same database lock as account creation. */
+    private String identityConflict(SysUser user, Long exceptId) {
+        if (Long.valueOf(1L).equals(user.getRoleId())
+                && dao.selectCount(new QueryWrapper<SysUser>().eq("role_id", 1L).ne(exceptId != null, "id", exceptId)) > 0) {
+            return "开源版仅允许一个管理员账号";
+        }
+        if (hasValue(exceptId, "phone", user.getPhone())) return "手机号已经注册";
+        if (hasValue(exceptId, "email", user.getEmail())) return "邮箱已经注册";
+        if (hasValue(exceptId, "user_name", user.getUserName())) return "用户名已经注册";
+        if (hasValue(exceptId, "id_card_num", user.getIdCardNum())) return "身份证已经注册";
+        return null;
+    }
+
+    private boolean hasValue(Long exceptId, String column, String value) {
+        return Assert.notEmpty(value) && !dao.selectList(new QueryWrapper<SysUser>().select("id")
+                .ne(exceptId != null, "id", exceptId).eq(column, value).last("LIMIT 1")).isEmpty();
+    }
+
+    public void updateBaseInfo(Long id, String name, String website, Integer autoBalance) throws BusinessException {
+        if (name == null || name.trim().isEmpty()) throw new BusinessException("用户名不可为空");
+        if (name.length() > 255 || (website != null && website.length() > 255)) {
+            throw new BusinessException("用户名和网站地址均不能超过 255 个字符");
+        }
+        editIdentity(SysUser.builder().id(id).userName(name).myWebsite(website).autoBalance(autoBalance).build(), false);
+    }
+
+    /** All supplied fields and the linked account label commit together. No insertion or balance update here. */
+    private void editIdentity(SysUser edit, boolean administratorEdit) throws BusinessException {
+        Long id = edit.getId();
+        if (id == null || id <= 0L) throw new BusinessException("用户不存在");
+        TransactionTemplate write = new TransactionTemplate(transactionManager);
+        write.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_READ_COMMITTED);
+        String rejection = write.execute(tx -> {
+            if (!lockIdentityWriters()) return "用户角色不可用";
+            SysUser old = dao.selectOne(new QueryWrapper<SysUser>()
+                    .select("id", "role_id", "user_name", "email", "phone", "id_card_num", "real_name")
+                    .eq("id", id).last("FOR UPDATE"));
+            if (old == null) return "用户不存在";
+            // MyBatis omits null fields on update. Check the combined values including retained login aliases.
+            SysUser next = SysUser.builder()
+                    .roleId(edit.getRoleId() == null ? old.getRoleId() : edit.getRoleId())
+                    .userName(edit.getUserName() == null ? old.getUserName() : edit.getUserName())
+                    .email(edit.getEmail() == null ? old.getEmail() : edit.getEmail())
+                    .phone(edit.getPhone() == null ? old.getPhone() : edit.getPhone())
+                    .idCardNum(edit.getIdCardNum() == null ? old.getIdCardNum() : edit.getIdCardNum()).build();
+            if (!lockValidRole(next.getRoleId())) return "请选择有效的用户角色";
+            if (next.getUserName() == null || next.getUserName().trim().isEmpty()) return "用户名不可为空";
+            if (next.getUserName().length() > 255 || (edit.getMyWebsite() != null && edit.getMyWebsite().length() > 255)) {
+                return "用户名和网站地址均不能超过 255 个字符";
+            }
+            String conflict = identityConflict(next, id);
+            if (conflict != null) return conflict;
+            if (administratorEdit) {
+                if (Assert.notEmpty(old.getRealName()) && Assert.notEmpty(old.getIdCardNum())) {
+                    edit.setStatus(UserStatus.CERTIFIED.getCode());
+                }
+            }
+            if (dao.updateById(edit) != 1) throw new DataRetrievalFailureException("用户资料保存失败");
+            if (edit.getUserName() != null && !edit.getUserName().equals(old.getUserName())) {
+                accountService.renameLinkedAccount(id, edit.getUserName());
+            }
+            return null;
+        });
+        if (rejection != null) throw new BusinessException(rejection);
+        try {
+            rmCacheUser(id);
+        } catch (RuntimeException e) {
+            log.warn("用户资料已提交，缓存刷新未确认，用户ID[{}]", id);
+            throw new BusinessException("资料已保存，缓存刷新未确认，请重新登录核对");
+        }
     }
 
     /**
@@ -670,43 +817,24 @@ public class SysUserService extends BaseService<SysUser> {
                               String idCardNum, String myWebSite, String realName, Long roleId,
                               BigDecimal flowPrice, String type, Long agentLevelId, MultipartFile file,
                               Integer autoBalance, Long agentUserId) throws BusinessException {
-        ensureSingleAdmin(roleId, id);
-        SysUser saveUser = queryById(id);
-        String path = saveUser.getImg();
-        try {
-            if (Assert.notEmpty(file)) {
+        if (userName == null || userName.trim().isEmpty()) throw new BusinessException("用户名不可为空");
+        String path = null;
+        if (Assert.notEmpty(file)) {
+            try {
                 path = ossClient.upload(file);
+            } catch (Exception e) {
+                throw new BusinessException("上传头像失败");
             }
-        } catch (Exception e) {
-            throw new BusinessException("上传头像失败，{}", e.getMessage()).setCause(e).log();
         }
-        // 如果有身份证则是认真状态
-        String status = "";
-        if (Assert.isEmpty(idCardNum)) {
-            status = UserStatus.REGISTER_NOT_CERTIFIED.getCode();
-        } else {
-            status = UserStatus.CERTIFIED.getCode();
-        }
-        if (Assert.isEmpty(flowPrice)) {
-            flowPrice = UserConstants.FLOW_PRICE;
-        }
-        if (ObjectUtil.equal(type, "1")) {
-            // 密码没有修改
-            SysUser sysUser = SysUser.builder().id(id).userName(userName).img(path).userPwd(saveUser.getUserPwd()).pwdSalt(saveUser.getPwdSalt()).phone(phone).email(email).myWebsite(myWebSite).realName(realName).idCardNum(idCardNum).flowPrice(flowPrice).roleId(roleId).status(status).autoBalance(autoBalance).build();
-            if (Assert.notEmpty(saveUser.getRealName()) && Assert.notEmpty(saveUser.getIdCardNum())) {
-                sysUser.setStatus(UserStatus.CERTIFIED.getCode());
-            }
-            save(sysUser);
-        } else {
-            String ciphertext = PasswordUtils.hash(userPwd);
-            String pwdSalt = null;
-            SysUser sysUser = SysUser.builder().id(id).userName(userName).img(path).userPwd(ciphertext).pwdSalt(pwdSalt).phone(phone).email(email).myWebsite(myWebSite).realName(realName).idCardNum(idCardNum).flowPrice(flowPrice).roleId(roleId).status(status).autoBalance(autoBalance).build();
-            if (Assert.notEmpty(saveUser.getRealName()) && Assert.notEmpty(saveUser.getIdCardNum())) {
-                sysUser.setStatus(UserStatus.CERTIFIED.getCode());
-            }
-            save(sysUser);
-        }
-        JedisUtil.delKey("user:" + id);
+        String status = Assert.isEmpty(idCardNum) ? UserStatus.REGISTER_NOT_CERTIFIED.getCode()
+                : UserStatus.CERTIFIED.getCode();
+        SysUser edit = SysUser.builder().id(id).userName(userName).img(path).phone(phone).email(email)
+                .myWebsite(myWebSite).realName(realName).idCardNum(idCardNum).roleId(roleId)
+                .flowPrice(Assert.isEmpty(flowPrice) ? UserConstants.FLOW_PRICE : flowPrice)
+                .status(status).autoBalance(autoBalance).build();
+        // Leave the stored password untouched when the form requests a profile-only change.
+        if (!ObjectUtil.equal(type, "1")) edit.setUserPwd(PasswordUtils.hash(userPwd));
+        editIdentity(edit, true);
         return true;
     }
 

@@ -146,7 +146,7 @@ public class CdnAreaRouteService {
         if (fixedArea != null && !fixedArea.equals(serviceArea)) {
             throw new BusinessException("当前用户默认线路不支持" + areaName(serviceArea));
         }
-        if (!SupportedVendorUtils.allVendorCodes().contains(fallbackRoute)
+        if (!(SupportedVendorUtils.allVendorCodes().contains(fallbackRoute) || (com.kuocai.cdn.plugin.adapter.ProviderRegistry.isPlugin(fallbackRoute) && com.kuocai.cdn.plugin.adapter.ProviderRegistry.current().authorized(fallbackRoute)))
                 && !CdnRoute.SELF_HOSTED.getCode().equals(fallbackRoute)) {
             throw new BusinessException("当前系统不支持线路：" + vendorName(fallbackRoute));
         }
@@ -174,7 +174,7 @@ public class CdnAreaRouteService {
     }
 
     private void requireTargetArea(String route, String serviceArea) throws BusinessException {
-        if (!SupportedVendorUtils.allVendorCodes().contains(route)
+        if (!(SupportedVendorUtils.allVendorCodes().contains(route) || (com.kuocai.cdn.plugin.adapter.ProviderRegistry.isPlugin(route) && com.kuocai.cdn.plugin.adapter.ProviderRegistry.current().authorized(route)))
                 || CdnRoute.MULTI_CDN.getCode().equals(route)
                 || CdnRoute.SELF_HOSTED.getCode().equals(route)) {
             throw new BusinessException("当前系统不支持线路：" + vendorName(route));

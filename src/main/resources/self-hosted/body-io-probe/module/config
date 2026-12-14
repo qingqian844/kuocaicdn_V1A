@@ -1,0 +1,5 @@
+ngx_addon_name=ngx_http_kc_body_io_module
+HTTP_MODULES="$HTTP_MODULES ngx_http_kc_body_io_module"
+CORE_INCS="$CORE_INCS $ngx_addon_dir"
+NGX_ADDON_SRCS="$NGX_ADDON_SRCS $ngx_addon_dir/ngx_http_kc_body_io_module.c $ngx_addon_dir/kc_http1_parser.c $ngx_addon_dir/kc_io_spans.c"
+NGX_ADDON_DEPS="$NGX_ADDON_DEPS $ngx_addon_dir/kc_body_io.h $ngx_addon_dir/kc_http1_parser.h $ngx_addon_dir/kc_io_spans.h $ngx_addon_dir/kc_producer_build.h"

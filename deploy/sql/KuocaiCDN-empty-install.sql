@@ -1,4 +1,4 @@
--- KuocaiCDN K2.2.1.0 open source clean installation database
+-- KuocaiCDN K3.0.0 open source clean installation database
 -- Schema plus required initial settings only; no production business data or credentials.
 
 
@@ -733,7 +733,7 @@ CREATE TABLE `sys_user` (
 
 LOCK TABLES `sys_user` WRITE;
 /*!40000 ALTER TABLE `sys_user` DISABLE KEYS */;
-INSERT INTO `sys_user` (`id`, `role_id`, `flow_price`, `virtual_rate`, `max_domain_count`, `user_name`, `user_pwd`, `pwd_salt`, `real_name`, `id_card_num`, `my_website`, `phone`, `email`, `img`, `status`, `create_time`, `update_time`, `last_login_time`, `last_login_ip`, `wechat_open_id`, `qq_open_id`, `weibo_open_id`, `auto_balance`, `route`, `enable_overseas`, `enable_global`, `referrer_id`, `agent_user_id`, `agent_level_id`) VALUES (1,1,100.000000,1.000000,1000,'admin','$2b$10$EjIZyC3VnbrGlSASV1gpx.KNtqHZRIU47Xw94hpzL.VRRgaP9hwI.',NULL,'System Administrator',NULL,NULL,NULL,NULL,'/common/default-avatar.png','certified','2026-07-17 23:38:33','2026-07-17 23:38:33',NULL,NULL,NULL,NULL,NULL,1,'tencent',0,0,NULL,NULL,NULL);
+INSERT INTO `sys_user` (`id`, `role_id`, `flow_price`, `virtual_rate`, `max_domain_count`, `user_name`, `user_pwd`, `pwd_salt`, `real_name`, `id_card_num`, `my_website`, `phone`, `email`, `img`, `status`, `create_time`, `update_time`, `last_login_time`, `last_login_ip`, `wechat_open_id`, `qq_open_id`, `weibo_open_id`, `auto_balance`, `route`, `enable_overseas`, `enable_global`, `referrer_id`, `agent_user_id`, `agent_level_id`) VALUES (1,1,100.000000,1.000000,1000,'admin','REDACTED_FOR_HANDOFF',NULL,'System Administrator',NULL,NULL,NULL,NULL,'/common/default-avatar.png','certified','2026-07-17 23:38:33','2026-07-17 23:38:33',NULL,NULL,NULL,NULL,NULL,1,'tencent',0,0,NULL,NULL,NULL);
 /*!40000 ALTER TABLE `sys_user` ENABLE KEYS */;
 UNLOCK TABLES;
 DROP TABLE IF EXISTS `sys_user_account`;

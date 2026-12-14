@@ -69,6 +69,7 @@ public class SelfHostedDomainStatisticsStorageService {
                 "INSERT IGNORE INTO self_hosted_statistics_batch (node_id,batch_id) VALUES (?,?)",
                 nodeId, request.getBatchId());
         if (inserted == 0) {
+            if(Integer.valueOf(2).equals(request.getUriProtocol()))cn.hutool.extra.spring.SpringUtil.getBean(SelfHostedUriStatisticsStorageService.class).duplicate(nodeId,request);
             return false;
         }
         List<NormalizedMetric> metrics = normalizeMetrics(request.getMetrics());
@@ -92,6 +93,7 @@ public class SelfHostedDomainStatisticsStorageService {
                 }
             });
         }
+        if(request.getUriProtocol()!=null){if(!Integer.valueOf(2).equals(request.getUriProtocol()))throw new IllegalArgumentException("Unknown URI statistics protocol");cn.hutool.extra.spring.SpringUtil.getBean(SelfHostedUriStatisticsStorageService.class).ingest(nodeId,request);}
         return true;
     }
 

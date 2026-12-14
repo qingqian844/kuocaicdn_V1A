@@ -173,6 +173,24 @@
             return (usePound ? "#" : "") + (g | (b << 8) | (r << 16)).toString(16)
         }
     </script>
+    <style>
+        /* Keep an empty table inside the phone viewport. Populated rows keep the scrollable eight-column layout. */
+        @media (max-width: 767.98px) {
+            #datatable:has(> tbody > tr > td.dataTables_empty) {
+                width: 100% !important;
+                min-width: 0;
+                table-layout: fixed;
+            }
+            #datatable:has(> tbody > tr > td.dataTables_empty) > thead {
+                display: none;
+            }
+            #datatable td.dataTables_empty {
+                padding-inline: 0;
+                white-space: normal;
+            }
+            #datatable td.dataTables_empty img { max-width: 100%; }
+        }
+    </style>
 </head>
 
 <body class="has-navbar-vertical-aside navbar-vertical-aside-show-xl   footer-offset">
@@ -196,6 +214,7 @@
 <main id="content" role="main" class="main">
     <!-- Content -->
     <div class="content container-fluid">
+        <div id="kc-plugin-workspace" data-kuocai-view="domains" data-kuocai-slot="user.dashboard.widget" aria-label="域名扩展工作台"></div>
         <!-- Page Header -->
         <div class="page-header" style="padding-bottom: 5px;margin-bottom: 10px">
             <div class="row align-items-center">
@@ -345,7 +364,7 @@
 
             <!-- Table -->
             <div class="table-responsive datatable-custom" style="min-height: 350px;">
-                <table id="datatable" style="width: 100%"
+                <table id="datatable" aria-label="我的域名" style="width: 100%"
                        class="table table-borderless table-thead-bordered table-nowrap table-align-middle card-table table-hover"
                        data-hs-datatables-options='{
                    "columnDefs": [{
@@ -516,9 +535,9 @@
                 }
             },
             language: {
-                zeroRecords: `<div class="text-center p-4">
-                              <img class="mb-3" src="dashboard/assets/svg/illustrations/oc-error.svg" alt="Image Description" style="width: 10rem;" data-hs-theme-appearance="default">
-                              <img class="mb-3" src="dashboard/assets/svg/illustrations-light/oc-error.svg" alt="Image Description" style="width: 10rem;" data-hs-theme-appearance="dark">
+                zeroRecords: `<div class="text-center p-4" role="status">
+                              <img class="mb-3" src="dashboard/assets/svg/illustrations/oc-error.svg" alt="" style="width: 10rem;" data-hs-theme-appearance="default">
+                              <img class="mb-3" src="dashboard/assets/svg/illustrations-light/oc-error.svg" alt="" style="width: 10rem;" data-hs-theme-appearance="dark">
                             <p class="mb-0">无数据</p>
                             </div>`
             },
@@ -872,7 +891,6 @@
 </script>
 
 <!-- End Style Switcher JS -->
+<div th:replace="common/common-dashboard::#agent"></div>
 </body>
 </html>
-
-<div th:replace="common/common-dashboard::#agent"></div>

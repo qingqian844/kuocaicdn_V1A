@@ -60,18 +60,9 @@ public class SetupDiagnosticsService {
             item.put("message", "连接正常");
         } catch (Exception e) {
             item.put("ok", false);
-            item.put("message", compactMessage(e));
+            item.put("message", "连接未通过，请检查该服务的地址、访问权限和运行状态");
         }
         return item;
-    }
-
-    private String compactMessage(Exception e) {
-        Throwable current = e;
-        while (current.getCause() != null) {
-            current = current.getCause();
-        }
-        String message = current.getMessage();
-        return message == null ? current.getClass().getSimpleName() : message;
     }
 
     @FunctionalInterface

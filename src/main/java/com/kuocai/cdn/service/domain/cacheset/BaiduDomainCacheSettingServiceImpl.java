@@ -1,6 +1,7 @@
 package com.kuocai.cdn.service.domain.cacheset;
 
 import com.baidubce.services.cdn.CdnClient;
+import com.kuocai.cdn.api.baidu.cdn.BaiduCdnClientFactory;
 import com.baidubce.services.cdn.model.*;
 import com.baidubce.services.cdn.model.cache.GetPrefetchStatusResponse;
 import com.baidubce.services.cdn.model.cache.PrefetchStatus;
@@ -15,7 +16,6 @@ import com.kuocai.cdn.service.base.BaseService;
 import com.kuocai.cdn.util.KuocaiDateUtil;
 import com.kuocai.cdn.vo.cacheset.CacheTaskVo;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import java.util.Arrays;
@@ -27,14 +27,10 @@ import static com.kuocai.cdn.api.baidu.cdn.BaiduCdnErrorCodeHandler.catchExcepti
 @Slf4j
 @Service
 public class BaiduDomainCacheSettingServiceImpl extends BaseService<CdnDomain> implements ICdnCacheSettingPlatformService {
-    private final CdnClient baiduCdnClient;
-
-    BaiduDomainCacheSettingServiceImpl(@Qualifier("baiduCdnClient") CdnClient baiduCdnClient) {
-        this.baiduCdnClient = baiduCdnClient;
-    }
-
-    private CdnClient getClient() {
-        return baiduCdnClient;
+    private CdnClient getClient() throws BusinessException {
+        CdnClient active = BaiduCdnClientFactory.getClient();
+        if (active == null) throw new BusinessException("百度云 CDN 尚未配置，请先在后台保存配置");
+        return active;
     }
 
     @Override
@@ -68,8 +64,8 @@ public class BaiduDomainCacheSettingServiceImpl extends BaseService<CdnDomain> i
     }
 
     private List<PrefetchStatus> getPrefetchStatus(CacheTask cacheTask) throws CdnHuaweiException {
-        CdnClient client = getClient();
         try {
+            CdnClient client = getClient();
             GetPrefetchStatusResponse response = client.getPrefetchStatus(new GetPrefetchStatusRequest().withId(cacheTask.getTaskId()));
             return response.getDetails();
         } catch (Exception e) {
@@ -79,8 +75,8 @@ public class BaiduDomainCacheSettingServiceImpl extends BaseService<CdnDomain> i
     }
 
     private List<PurgeStatus> getPurgeStatus(CacheTask cacheTask) throws CdnHuaweiException {
-        CdnClient client = getClient();
         try {
+            CdnClient client = getClient();
             GetPurgeStatusResponse response = client.getPurgeStatus(new GetPurgeStatusRequest().withId(cacheTask.getTaskId()));
             return response.getDetails();
         } catch (Exception e) {

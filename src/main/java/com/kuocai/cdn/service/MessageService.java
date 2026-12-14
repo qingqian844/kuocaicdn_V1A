@@ -15,13 +15,14 @@ import com.kuocai.cdn.service.base.VoData;
 import com.kuocai.cdn.util.Assert;
 import com.kuocai.cdn.util.JedisUtil;
 import com.kuocai.cdn.vo.MessageVo;
+import com.kuocai.cdn.plugin.message.NativeInboxMessageStore;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import javax.annotation.Resource;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
+import java.io.Serializable;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -37,6 +38,36 @@ public class MessageService extends BaseService<Message> implements VoData<Messa
 
     @Autowired
     protected MessageDao dao;
+    private NativeInboxMessageStore inboxStore;
+    @Autowired(required=false) public void setNativeInboxStore(NativeInboxMessageStore store){this.inboxStore=store;}
+    public boolean inboxStoreConfigured(NativeInboxMessageStore store){return inboxStore==store;}
+
+    /** Explicit owner transactions also cover same-class send/read calls and legacy controllers.
+     * Tracking continues when the plugin flags are off. No uploaded/package code runs here. */
+    private <T>T track(Supplier<List<Message>> before,Supplier<T> mutation,Supplier<List<Message>> after){
+        if(inboxStore==null)return mutation.get();
+        return inboxStore.transaction(()->{List<Message> old=before.get();T result=mutation.get();List<Message> current=after.get();
+            Map<Long,String>a=states(old),b=states(current);if(!a.equals(b)){Set<Long> recipients=new HashSet<>();for(Message row:old)recipients.add(row.getReceiveUserId());for(Message row:current)recipients.add(row.getReceiveUserId());inboxStore.advance(recipients);}return result;});
+    }
+    private Map<Long,String> states(List<Message> rows){Map<Long,String> out=new HashMap<>();for(Message row:rows)out.put(row.getId(),JSONObject.toJSONString(row));return out;}
+    private List<Message> one(Message row){return row==null?Collections.emptyList():Collections.singletonList(row);}
+    private List<Message> actual(Collection<? extends Serializable> ids){return ids==null||ids.isEmpty()?Collections.emptyList():dao.inboxOwnerRowsLocked(ids);}
+    @Override public Message save(Message input){final Message[] saved={null};return track(()->input.getId()==null?Collections.emptyList():actual(Collections.singletonList(input.getId())),()->{saved[0]=super.save(input);return saved[0];},()->one(saved[0]));}
+    @Override public int deleteById(Serializable id){return track(()->actual(Collections.singletonList(id)),()->super.deleteById(id),Collections::emptyList);}
+    @Override public int deleteByIds(Collection<? extends Serializable> ids){if(ids==null||ids.isEmpty())return 0;return track(()->actual(ids),()->super.deleteByIds(ids),Collections::emptyList);}
+    @Override public int updateObjByIds(List<Long> ids,Message patch){if(ids==null||ids.isEmpty())return 0;return track(()->actual(ids),()->super.updateObjByIds(ids,patch),()->actual(ids));}
+
+    // Native inbox bridge supplies a freshly authenticated actor inside its source transaction.
+    // These narrow methods share the original table/mapper with the legacy controller and header.
+    public List<Message> inboxPage(Long actor,String status,Long beforeId,int limit){return dao.inboxPage(actor,status,beforeId,limit);}
+    public Message inboxOwnedLocked(Long actor,Long messageId){return dao.inboxOwnedLocked(actor,messageId);}
+    public long inboxUnreadCount(Long actor){Long value=dao.inboxUnreadCount(actor);if(value==null)throw new IllegalStateException("原消息未返回未读计数");return value;}
+    public int inboxMarkOwnedRead(Long actor,Long messageId){return inboxMarkOwnedBatchRead(actor,Collections.singletonList(messageId));}
+    public List<Message> inboxOwnedBatchLocked(Long actor,List<Long> ids){return dao.inboxOwnedBatchLocked(actor,ids);}
+    public List<Message> inboxUnreadStepLocked(Long actor,Long maxId,int limit){return dao.inboxUnreadStepLocked(actor,maxId,limit);}
+    public List<Long> inboxUnreadIdsStepLocked(Long actor,Long maxId,int limit){return dao.inboxUnreadIdsStepLocked(actor,maxId,limit);}
+    public int inboxMarkOwnedBatchRead(Long actor,List<Long> ids){if(ids.isEmpty())return 0;Supplier<Integer> write=()->{int changed=dao.inboxMarkOwnedBatchRead(actor,ids);if(changed>0&&inboxStore!=null)inboxStore.advance(Collections.singletonList(actor));return changed;};return inboxStore==null?write.get():inboxStore.transaction(write);}
+    public int inboxDeleteOwnedBatch(Long actor,List<Long> ids){if(ids.isEmpty())return 0;Supplier<Integer> write=()->{int changed=dao.inboxDeleteOwnedBatch(actor,ids);if(changed>0&&inboxStore!=null)inboxStore.advance(Collections.singletonList(actor));return changed;};return inboxStore==null?write.get():inboxStore.transaction(write);}
 
     @Resource
     private SysUserService sysUserService;
@@ -125,6 +156,7 @@ public class MessageService extends BaseService<Message> implements VoData<Messa
      * @param userId 用户ID
      */
     public void readAllMessage(Long userId) {
+        if(inboxStore!=null){inboxStore.transaction(()->{int changed=dao.inboxMarkAllOwnedRead(userId);if(changed>0)inboxStore.advance(Collections.singletonList(userId));return null;});return;}
         // 查询当前用户的全部消息
         List<Message> messages = queryUnReadMessages(userId);
         if (Assert.isEmpty(messages)) {
@@ -202,12 +234,7 @@ public class MessageService extends BaseService<Message> implements VoData<Messa
     }
 
     public void deleteByUserId(Long userId) {
-        List<Message> messages = queryByObj(Message.builder().sendUserId(userId).build());
-        // 如果没有消息，直接返回
-        if (messages.isEmpty()) {
-            return;
-        }
-        messages.addAll(queryByObj(Message.builder().receiveUserId(userId).build()));
-        deleteByIds(messages.stream().map(Message::getId).collect(Collectors.toList()));
+        Supplier<Void> cleanup=()->{List<Message> messages=new ArrayList<>(queryByObj(Message.builder().sendUserId(userId).build()));messages.addAll(queryByObj(Message.builder().receiveUserId(userId).build()));Set<Long> ids=messages.stream().map(Message::getId).collect(Collectors.toCollection(LinkedHashSet::new));if(!ids.isEmpty())deleteByIds(ids);return null;};
+        if(inboxStore==null)cleanup.get();else inboxStore.transaction(cleanup);
     }
 }

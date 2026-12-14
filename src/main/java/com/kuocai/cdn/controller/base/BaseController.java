@@ -419,13 +419,19 @@ public class BaseController {
         return null;
     }
 
+    // A proxy may terminate TLS. A forwarded HTTPS indication can only add
+    // the Secure flag. It never relaxes transport policy or grants access.
+    private static boolean secureAuthCookie(HttpServletRequest request) {
+        return request.isSecure() || "https".equalsIgnoreCase(request.getHeader("X-Forwarded-Proto"));
+    }
+
     protected void addAuthCookie(String token, boolean remember, HttpServletRequest request) {
         StringBuilder cookie = new StringBuilder("kuocai_cdn_token=").append(token)
                 .append("; Path=/; HttpOnly; SameSite=Strict");
         if (remember) {
             cookie.append("; Max-Age=").append(7 * 24 * 60 * 60);
         }
-        if (request.isSecure()) {
+        if (secureAuthCookie(request)) {
             cookie.append("; Secure");
         }
         response.addHeader("Set-Cookie", cookie.toString());
@@ -433,7 +439,7 @@ public class BaseController {
 
     protected void deleteAuthCookie(HttpServletRequest request) {
         StringBuilder cookie = new StringBuilder("kuocai_cdn_token=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict");
-        if (request.isSecure()) {
+        if (secureAuthCookie(request)) {
             cookie.append("; Secure");
         }
         response.addHeader("Set-Cookie", cookie.toString());

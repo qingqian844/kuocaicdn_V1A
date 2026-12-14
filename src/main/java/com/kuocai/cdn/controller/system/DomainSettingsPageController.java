@@ -29,6 +29,7 @@ import java.util.Map;
 @Controller
 @Scope(value = "session")
 public class DomainSettingsPageController extends BaseController {
+    @org.springframework.beans.factory.annotation.Autowired private com.kuocai.cdn.plugin.adapter.ProviderCertificateOwner providerCertificates;
 
     /**
      * 域名配置 基础配置
@@ -133,12 +134,13 @@ public class DomainSettingsPageController extends BaseController {
                 domainHttpsInfo = domainConfig.getDomainHttpsInfo();
             }
             JSONObject httpsInfoJson = JSONObject.parseObject(JSON.toJSONString(domainHttpsInfo));
-            log.info("获取到配置信息{}", httpsInfoJson);
+            log.debug("HTTPS配置读取完成，域名ID={}", id);
             map.put("domainConfig", httpsInfoJson);
         } catch (BusinessException e) {
             return domainConfigNotReadyRedirect(cdnDomainVo, e);
         }
         map.put("domain", cdnDomainVo);
+        com.kuocai.cdn.entity.CdnDomain persisted=cdnDomainService.queryById(id);boolean metadataOnly=providerCertificates.managedRoute(persisted)!=null;map.put("providerCertificateMetadataOnly",metadataOnly);if(metadataOnly)map.put("savedCertificates",providerCertificates.savedMetadata(loginUserId,persisted));
         return "admin/domain/domain-setting-https";
     }
 

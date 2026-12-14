@@ -48,7 +48,21 @@ public class FaceCertifyVerifyService extends BaseService<FaceCertifyVerify> {
         return verify;
     }
 
+    public boolean isConfigured() {
+        try {
+            FaceCertifyVerifyApi.requireConfigured(currentAlipayConfig());
+            return true;
+        } catch (BusinessException missing) {
+            return false;
+        } catch (RuntimeException unavailable) {
+            log.warn("个人认证配置暂不可用");
+            return false;
+        }
+    }
+
     public String doVerify(Long userId, String name, String no, String phone) throws BusinessException {
+        AlipayAuthenticationConfigVo config = currentAlipayConfig();
+        FaceCertifyVerifyApi.requireConfigured(config);
         FaceCertifyVerify verify = queryByUserId(userId);
         boolean needInit = false;
         if (null == verify) {
@@ -61,25 +75,30 @@ public class FaceCertifyVerifyService extends BaseService<FaceCertifyVerify> {
             if (5 <= count) {
                 throw new BusinessException("24小时内申请认证次数超限，请联系客服！");
             }
-            verify = initializeVerify(userId, name, no, phone);
+            verify = initializeConfigured(userId, name, no, phone, config);
         }
-        String url = FaceCertifyVerifyApi.startVerify(verify.getCertifyId(), currentAlipayConfig());
-        log.info("用户 {}，姓名 {}，身份证号 {}，手机号 {}，开始人脸核身认证，认证ID {}，认证URL {}", userId, name, no, phone, verify.getCertifyId(), url);
+        String url = FaceCertifyVerifyApi.startVerify(verify.getCertifyId(), config);
         // 由于 URL 太长了，先缓存，再跳转
         JedisUtil.setStr("alipay-faceJump:" + verify.getOrderNo(), url, 10 * 60);
         return "/FaceCertifyVerify/i/" + verify.getOrderNo();
     }
 
     public FaceCertifyVerify initializeVerify(Long userId, String name, String no, String phone) throws BusinessException {
+        AlipayAuthenticationConfigVo config = currentAlipayConfig();
+        FaceCertifyVerifyApi.requireConfigured(config);
+        return initializeConfigured(userId, name, no, phone, config);
+    }
+
+    private FaceCertifyVerify initializeConfigured(Long userId, String name, String no, String phone,
+                                                   AlipayAuthenticationConfigVo config) throws BusinessException {
         FaceCertifyVerify faceCertifyVerify = FaceCertifyVerify.builder()
                 .userId(userId).status("wait")
                 .orderNo(randomOrderNo())
                 .name(name).no(no).phone(phone)
                 .build();
         faceCertifyVerify = save(faceCertifyVerify);
-        log.info("用户 {}，姓名 {}，身份证号 {}，手机号 {}，开始人脸核身认证", userId, name, no, phone);
         try {
-            FaceCertifyVerifyApi.initialize(faceCertifyVerify, currentAlipayConfig());
+            FaceCertifyVerifyApi.initialize(faceCertifyVerify, config);
             JedisUtil.setStr("alipay-faceVerify:" + userId, faceCertifyVerify.getOrderNo(), 24 * 60 * 60);
         } catch (BusinessException e) {
             deleteById(faceCertifyVerify.getId());
@@ -95,7 +114,6 @@ public class FaceCertifyVerifyService extends BaseService<FaceCertifyVerify> {
         }
         try {
             String query = FaceCertifyVerifyApi.query(faceCertifyVerify.getCertifyId(), currentAlipayConfig());
-            log.info("用户 {}，查询人脸核身认证，认证ID {}，查询结果 {}", userId, faceCertifyVerify.getCertifyId(), query);
             // 这种情况是没有结果
             if (null == query) {
                 throw new BusinessException("请在支付宝完成认证后继续！");

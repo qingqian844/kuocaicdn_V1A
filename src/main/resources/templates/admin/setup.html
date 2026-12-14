@@ -27,6 +27,7 @@
         .brand-mark { width: 38px; height: 38px; display: grid; place-items: center; background: var(--accent); color: #17202a; border-radius: 6px; font-size: 20px; }
         .brand strong { display: block; font-size: 17px; }
         .brand span { display: block; margin-top: 3px; color: #a9beb9; font-size: 12px; }
+        .steps-toggle { display: none; }
         .steps { display: grid; gap: 5px; }
         .step-link { width: 100%; min-height: 50px; border: 0; background: transparent; color: #b9cbc7; display: grid; grid-template-columns: 30px 1fr 18px; align-items: center; gap: 9px; text-align: left; padding: 8px 10px; border-radius: 6px; cursor: pointer; }
         .step-link:hover, .step-link.active { background: #1d4039; color: #fff; }
@@ -96,6 +97,20 @@
         .busy.visible { display: grid; }
         .busy-box { background: #fff; border: 1px solid var(--line); border-radius: 7px; padding: 20px 24px; display: flex; align-items: center; gap: 13px; box-shadow: 0 16px 44px rgba(0,0,0,.12); }
         .spinner { width: 22px; height: 22px; border: 3px solid #d5ddd9; border-top-color: var(--primary); border-radius: 50%; animation: spin .7s linear infinite; }
+        [hidden] { display: none !important; }
+        .review-row strong, .domain-result, .hint, .toast { overflow-wrap: anywhere; }
+        .review-row strong { text-align: right; min-width: 0; }
+        #httpsContinue { border-radius: 5px; padding: 18px; line-height: 1.6; }
+        #httpsContinue h2 { font-size: 16px; color: var(--primary); margin: 0; }
+        #httpsContinue p { margin: 6px 0 14px; }
+        #httpsContinue .btn { text-decoration: none; font-size: 14px; }
+        #httpsContinue .btn:focus-visible, .btn:focus-visible, .step-link:focus-visible,
+        .switch input:focus-visible + span { outline: 3px solid var(--accent); outline-offset: 3px; }
+        .toast { pointer-events: none; max-width: min(460px, calc(100vw - 32px)); min-width: min(280px, calc(100vw - 32px)); }
+        @media (prefers-reduced-motion: reduce) {
+            .switch span:before { transition: none; }
+            .spinner { animation: none; }
+        }
         @keyframes spin { to { transform: rotate(360deg); } }
         @media (max-width: 850px) {
             .shell { grid-template-columns: 1fr; }
@@ -108,10 +123,32 @@
             .content { width: min(100% - 28px, 960px); margin-top: 24px; }
         }
         @media (max-width: 620px) {
-            .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .shell { grid-template-columns: minmax(0, 1fr); }
+            .sidebar { padding: 13px 14px 9px; }
+            .brand { margin-bottom: 6px; }
+            .steps-toggle { margin-left: auto; background: transparent; color: #ddf4ed; font-size: 13px;
+                border: 1px solid #53716b; border-radius: 6px; padding: 8px 11px; display: block; cursor: pointer; }
+            .steps-toggle[aria-expanded="true"] i { display: inline-block; transform: rotate(180deg); }
+            .steps { grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 0; }
+            .steps:not(.expanded) .step-link { grid-template-columns: 1fr; justify-items: center; min-height: 44px; padding: 0; }
+            .steps:not(.expanded) .step-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+            .steps.expanded { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+            .steps:not(.expanded) .step-link.active .step-index { box-shadow: 0 0 0 2px #1d4039, 0 0 0 3px #e9b949; }
+            .topbar { height: 48px; padding: 0 16px; }
+            .content { margin: 19px auto 44px; }
+            .section-head { margin-bottom: 16px; }
+            .section-head h1 { font-size: 23px; }
+            .review-row { padding: 9px 0; }
+            .status-item { min-height: 58px; padding: 10px 12px; }
+            .actions { margin-top: 18px; }
             .grid, .grid.three, .status-list { grid-template-columns: 1fr; }
             .panel { padding: 18px; }
-            .top-status span { display: none; }
+            .top-status span:not(#progressText) { display: none; }
+            .toast { right: 16px; bottom: 16px; }
+            #httpsContinue .btn { width: 100%; }
+            .field input, .field select, .field textarea { font-size: 16px; }
+            .step-link { min-width: 0; gap: 6px; }
+            .step-name { font-size: 13px; }
             .actions { align-items: stretch; flex-direction: column-reverse; }
             .actions .btn { width: 100%; }
         }
@@ -123,12 +160,13 @@
         <div class="brand">
             <div class="brand-mark"><i class="bi bi-hdd-stack"></i></div>
             <div><strong>KuocaiCDN</strong><span>首次初始化</span></div>
+            <button type="button" id="stepsToggle" class="steps-toggle" aria-controls="steps" aria-expanded="false" onclick="expandSteps(this.getAttribute('aria-expanded') !== 'true')"><span>全部步骤</span> <i class="bi bi-chevron-down" aria-hidden="true"></i></button>
         </div>
-        <nav id="steps" class="steps"></nav>
+        <nav id="steps" class="steps" aria-label="初始化步骤"></nav>
     </aside>
     <main class="main">
         <header class="topbar">
-            <strong id="topTitle">环境诊断</strong>
+            <strong id="topTitle" aria-live="polite">环境诊断</strong>
             <div class="top-status"><i class="bi bi-shield-check"></i><span>仅管理员可访问</span><span id="progressText">1 / 8</span></div>
         </header>
         <div class="content">
@@ -136,19 +174,22 @@
                 <div class="section-head"><h1>运行环境</h1><p>确认系统依赖服务均可用。</p></div>
                 <div class="panel">
                     <h2 class="panel-title">基础服务 <button class="btn btn-secondary" onclick="loadStatus(true)"><i class="bi bi-arrow-clockwise"></i>重新检测</button></h2>
+                    <div id="statusNotice" class="notice" role="alert" hidden>
+                        <span id="statusError"></span> <a href="/kuocaiadmin">重新登录</a>
+                    </div>
                     <div id="diagnostics" class="status-list"></div>
                 </div>
                 <div class="actions right"><button class="btn btn-primary" onclick="goStep(2)">下一步 <i class="bi bi-arrow-right"></i></button></div>
             </section>
 
             <section class="section" data-step="2">
-                <div class="section-head"><h1>管理员账号</h1><p>将临时密码替换为长期管理员凭证。</p></div>
+                <div class="section-head"><h1>管理员账号</h1><p>请设置新密码。请用邮箱或已绑定的手机号重新登录。</p></div>
                 <div class="panel grid">
-                    <div class="field"><label>当前临时密码</label><input id="adminCurrentPassword" type="password" autocomplete="current-password"></div>
-                    <div class="field"><label>管理员账号</label><input id="adminUserName" value="admin" maxlength="30"></div>
-                    <div class="field"><label>管理员邮箱</label><input id="adminEmail" type="email" maxlength="120"></div>
-                    <div class="field"><label>新密码</label><input id="adminNewPassword" type="password" autocomplete="new-password" minlength="10"><div class="hint">至少 10 位，包含字母和数字</div></div>
-                    <div class="field"><label>确认新密码</label><input id="adminConfirmPassword" type="password" autocomplete="new-password"></div>
+                    <div class="field"><label for="adminCurrentPassword">当前临时密码</label><input id="adminCurrentPassword" type="password" autocomplete="current-password"></div>
+                    <div class="field"><label for="adminUserName">管理员显示名称</label><input id="adminUserName" value="admin" maxlength="30"></div>
+                    <div class="field"><label for="adminEmail">管理员邮箱</label><input id="adminEmail" type="email" autocomplete="email" aria-describedby="emailNote"><div id="emailNote" class="hint">留空会保留原邮箱。未设置邮箱和手机号时，请填写登录邮箱。</div></div>
+                    <div class="field"><label for="adminNewPassword">新密码</label><input id="adminNewPassword" type="password" autocomplete="new-password" minlength="10"><div class="hint">至少 10 个字符，包含英文字母和数字，最多 72 字节</div></div>
+                    <div class="field"><label for="adminConfirmPassword">确认新密码</label><input id="adminConfirmPassword" type="password" autocomplete="new-password"></div>
                 </div>
                 <div class="actions"><button class="btn btn-secondary" onclick="goStep(1)"><i class="bi bi-arrow-left"></i>上一步</button><button class="btn btn-primary" onclick="saveAdmin()">保存并继续</button></div>
             </section>
@@ -156,32 +197,36 @@
             <section class="section" data-step="3">
                 <div class="section-head"><h1>网站域名</h1><p>域名必须已解析到当前服务器。</p></div>
                 <div class="panel">
-                    <div class="field"><label>访问域名</label><input id="setupDomain" placeholder="cdn.example.com" autocomplete="off"><div class="hint" id="domainHint"></div></div>
+                    <div class="field"><label for="setupDomain">访问域名</label><input id="setupDomain" oninput="document.getElementById('domainResult').style.display='none'" placeholder="cdn.example.com" autocomplete="off"><div class="hint" id="domainHint"></div></div>
                     <div id="domainResult" class="domain-result"></div>
                 </div>
                 <div class="actions"><button class="btn btn-secondary" onclick="goStep(2)"><i class="bi bi-arrow-left"></i>上一步</button><button class="btn btn-primary" onclick="verifyDomain()"><i class="bi bi-globe2"></i>验证 DNS 与端口</button></div>
             </section>
 
             <section class="section" data-step="4">
-                <div class="section-head"><h1>反向代理与 HTTPS</h1><p>Caddy 将绑定已验证域名并自动申请证书。</p></div>
+                <div class="section-head"><h1>反向代理与 HTTPS</h1><p>核对已验证的域名，再通过 HTTPS 继续初始化。</p></div>
                 <div class="panel">
-                    <div class="notice">证书签发通常需要几十秒。执行期间请不要刷新页面，失败后可检查安全组和 DNS 再重试。</div>
-                    <div class="review" style="margin-top:16px"><div class="review-row"><span>待配置域名</span><strong id="httpsDomain">-</strong></div><div class="review-row"><span>上游服务</span><strong>KuocaiCDN : 8000</strong></div></div>
-                    <div id="httpsContinue" class="domain-result"></div>
+                    <div class="notice" id="httpsHint">配置期间请不要刷新页面。验证成功后，请通过下方的 HTTPS 入口重新登录。</div>
+                    <div class="review" style="margin-top:16px"><div class="review-row"><span>站点域名</span><strong id="httpsDomain">-</strong></div></div>
+                    <div id="httpsContinue" class="domain-result" role="status" aria-live="polite">
+                        <h2><i class="bi bi-check-circle" aria-hidden="true"></i> HTTPS 已生效</h2>
+                        <p>请用邮箱或已绑定的手机号和新密码登录。登录后将从已保存的步骤继续。</p>
+                        <a class="btn btn-primary" id="httpsLogin" referrerpolicy="no-referrer">通过新域名重新登录 <i class="bi bi-arrow-right" aria-hidden="true"></i></a>
+                    </div>
                 </div>
-                <div class="actions"><button class="btn btn-secondary" onclick="goStep(3)"><i class="bi bi-arrow-left"></i>上一步</button><button class="btn btn-primary" onclick="applyDomain()"><i class="bi bi-lock"></i>配置并验证 HTTPS</button></div>
+                <div class="actions"><button class="btn btn-secondary" onclick="goStep(3)"><i class="bi bi-arrow-left"></i>上一步</button><button id="applyDomainBtn" class="btn btn-primary" disabled onclick="applyDomain()"><i class="bi bi-lock"></i>配置并验证 HTTPS</button><button id="httpsNext" class="btn btn-primary" hidden onclick="goStep(5)">继续设置网站 <i class="bi bi-arrow-right"></i></button></div>
             </section>
 
             <section class="section" data-step="5">
                 <div class="section-head"><h1>网站基础信息</h1><p>设置客户将看到的品牌和新用户默认参数。</p></div>
                 <div class="panel grid">
-                    <div class="field"><label>网站名称</label><input id="websiteName" maxlength="60"></div>
-                    <div class="field"><label>备案号</label><input id="icpNumber" maxlength="80"></div>
-                    <div class="field full"><label>Logo 链接</label><input id="websiteLogoImg" type="url" placeholder="https://..."></div>
-                    <div class="field full"><label>网站图标链接</label><input id="websiteIconImg" type="url" placeholder="https://..."></div>
-                    <div class="field"><label>默认流量单价</label><input id="defaultFlowPrice" type="number" min="0" step="0.000001" value="0"></div>
-                    <div class="field"><label>默认厂商</label><select id="defaultUserRoute"></select></div>
-                    <div class="field"><label>普通用户域名上限</label><input id="maxDomainCount" type="number" min="1" value="10"></div>
+                    <div class="field"><label for="websiteName">网站名称</label><input id="websiteName" maxlength="60"></div>
+                    <div class="field"><label for="icpNumber">备案号</label><input id="icpNumber" maxlength="80"></div>
+                    <div class="field full"><label for="websiteLogoImg">Logo 链接</label><input id="websiteLogoImg" type="url" placeholder="https://..."></div>
+                    <div class="field full"><label for="websiteIconImg">网站图标链接</label><input id="websiteIconImg" type="url" placeholder="https://..."></div>
+                    <div class="field"><label for="defaultFlowPrice">默认流量单价</label><input id="defaultFlowPrice" type="number" min="0" step="0.000001" value="0"></div>
+                    <div class="field"><label for="defaultUserRoute">默认厂商</label><select id="defaultUserRoute"></select></div>
+                    <div class="field"><label for="maxDomainCount">普通用户域名上限</label><input id="maxDomainCount" type="number" min="1" value="10"></div>
                 </div>
                 <div class="actions"><button class="btn btn-secondary" onclick="goStep(4)"><i class="bi bi-arrow-left"></i>上一步</button><button class="btn btn-primary" onclick="saveWebsite()">保存并继续</button></div>
             </section>
@@ -202,14 +247,14 @@
                 <div class="section-head"><h1>完成初始化</h1><p>核心项目全部通过后才能开放系统。</p></div>
                 <div class="panel"><div id="review" class="review"></div></div>
                 <div class="notice">完成后将开放用户登录、注册和业务接口。</div>
-                <div class="actions"><button class="btn btn-secondary" onclick="goStep(7)"><i class="bi bi-arrow-left"></i>上一步</button><button id="completeBtn" class="btn btn-primary" onclick="completeSetup()"><i class="bi bi-check2-circle"></i>完成并进入系统</button></div>
+                <div class="actions"><button class="btn btn-secondary" onclick="goStep(7)"><i class="bi bi-arrow-left"></i>上一步</button><button id="completeBtn" disabled class="btn btn-primary" onclick="completeSetup()"><i class="bi bi-check2-circle"></i>完成并进入系统</button></div>
             </section>
         </div>
     </main>
 </div>
 
-<div id="toast" class="toast"></div>
-<div id="busy" class="busy"><div class="busy-box"><div class="spinner"></div><strong id="busyText">处理中</strong></div></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<div id="busy" class="busy" role="status"><div class="busy-box"><div class="spinner"></div><strong id="busyText">处理中</strong></div></div>
 
 <script>
     const stepNames = ['环境诊断', '管理员账号', '网站域名', 'HTTPS 配置', '网站信息', 'DNS 服务', '可选服务', '完成初始化'];
@@ -227,8 +272,59 @@
         renderSteps();
         renderModule('dns', 'coreModules');
         ['email','sms','realname'].forEach(name => renderModule(name, 'optionalModules'));
-        await loadStatus(false);
+        if (await loadStatus(false)) goStep(resumeStep(statusData.installation));
     });
+
+    // On a shared workstation the back button must not restore a completed administrator form.
+    function clearAdminPasswords() {
+        for (const id of ['adminCurrentPassword', 'adminNewPassword', 'adminConfirmPassword']) {
+            document.getElementById(id).value = '';
+        }
+    }
+    window.addEventListener('pagehide', clearAdminPasswords);
+    window.addEventListener('pageshow', async event => {
+        if (event.persisted && await loadStatus(false)) goStep(resumeStep(statusData.installation));
+    });
+
+    // A verified domain is an ASCII DNS name supplied by the setup status endpoint.
+    // Build the login path separately so a first label such as "setup" is never replaced.
+    function secureOrigin(state) {
+        if (!state || state.domainVerified !== true || state.proxyConfigured !== true) return '';
+        const name = state.domain;
+        if (typeof name !== 'string' || name.length > 253 || !name.includes('.') || /^[0-9.]+$/.test(name)) return '';
+        if (!name.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) return '';
+        try {
+            const url = new URL('https://' + name);
+            return url.hostname === name ? url.origin : '';
+        } catch (error) { return ''; }
+    }
+
+    function resumeStep(state) {
+        if (!state || !state.adminConfigured) return 1;
+        if (!state.domainVerified || !state.domain) return 3;
+        if (secureOrigin(state) !== location.origin) return 4;
+        if (!state.websiteConfigured) return 5;
+        return Number(state.currentStep) >= 7 ? 7 : 6;
+    }
+
+    function renderHttps(state) {
+        const origin = secureOrigin(state);
+        const onSite = origin && origin === location.origin;
+        const link = document.getElementById('httpsLogin');
+        const box = document.getElementById('httpsContinue');
+        link.removeAttribute('href');
+        box.style.display = 'none';
+        document.getElementById('httpsHint').hidden = Boolean(origin);
+        document.getElementById('httpsNext').hidden = !onSite;
+        document.getElementById('httpsDomain').textContent = state.domain || '尚未验证';
+        const apply = document.getElementById('applyDomainBtn');
+        apply.hidden = Boolean(origin);
+        apply.disabled = !state.domainVerified || !state.domain || Boolean(origin);
+        if (origin && !onSite) {
+            link.href = new URL('/kuocaiadmin?setup=1', origin).href;
+            box.style.display = 'block';
+        }
+    }
 
     function renderSteps() {
         const root = document.getElementById('steps');
@@ -236,25 +332,65 @@
         goStep(1);
     }
 
+    function expandSteps(show) {
+        const btn = document.getElementById('stepsToggle');
+        btn.setAttribute('aria-expanded', String(show));
+        btn.firstElementChild.textContent = show ? '收起步骤' : '全部步骤';
+        document.getElementById('steps').classList.toggle('expanded', show);
+    }
+
+    function clearNotice() {
+        clearTimeout(window.toastTimer);
+        document.getElementById('toast').style.display = 'none';
+    }
+
     function goStep(step) {
+        if (!statusData && step !== 1) return;
+        clearNotice();
+        expandSteps(false);
+        const state = statusData && statusData.installation;
+        if (step > 4 && state && state.proxyConfigured && secureOrigin(state) !== location.origin) {
+            step = 4;
+        }
         activeStep = Math.max(1, Math.min(8, step));
         document.querySelectorAll('.section').forEach(el => el.classList.toggle('active', Number(el.dataset.step) === activeStep));
         document.querySelectorAll('.step-link').forEach(el => el.classList.toggle('active', Number(el.dataset.nav) === activeStep));
         document.getElementById('topTitle').textContent = stepNames[activeStep - 1];
         document.getElementById('progressText').textContent = `${activeStep} / 8`;
         if (activeStep === 8) renderReview();
-        window.scrollTo({top: 0, behavior: 'smooth'});
+        document.querySelectorAll('.step-link').forEach(el => {
+            if (Number(el.dataset.nav) === activeStep) el.setAttribute('aria-current', 'step');
+            else el.removeAttribute('aria-current');
+        });
+        window.scrollTo({top: 0, behavior: 'auto'});
     }
 
     async function loadStatus(withNotice) {
         busy(true, '正在检测运行环境');
         try {
-            const response = await api('/api/setup/status');
-            statusData = response.data;
+            const {data} = await api('/api/setup/status');
+            if (!data || !data.installation || data.installation.status !== 'PENDING' || !data.diagnostics ||
+                    typeof data.diagnostics !== 'object' || Array.isArray(data.diagnostics)) {
+                throw new Error('请重新登录管理员账号，确认当前初始化进度。');
+            }
+            statusData = data;
+            document.getElementById('statusNotice').hidden = true;
+            document.getElementById('statusError').textContent = '';
             renderStatus();
             if (withNotice) toast('检测已完成');
+            return true;
         } catch (error) {
-            toast(error.message, true);
+            statusData = null;
+            clearAdminPasswords();
+            renderHttps({});
+            document.getElementById('diagnostics').replaceChildren();
+            document.getElementById('review').replaceChildren();
+            document.getElementById('completeBtn').disabled = true;
+            goStep(1);
+            document.getElementById('statusNotice').hidden = false;
+            document.getElementById('statusError').textContent = error.message;
+            document.querySelectorAll('.step-link').forEach(el => el.classList.remove('done'));
+            return false;
         } finally { busy(false); }
     }
 
@@ -267,10 +403,8 @@
         }).join('');
         document.getElementById('domainHint').textContent = '请确保域名 A/AAAA 记录已指向当前服务器';
         const state = statusData.installation || {};
-        if (state.domain) {
-            document.getElementById('setupDomain').value = state.domain;
-            document.getElementById('httpsDomain').textContent = state.domain;
-        }
+        document.getElementById('setupDomain').value = state.domain || '';
+        renderHttps(state);
         hydrateWebsite(statusData.website || {});
         hydrateVendors(statusData.vendors || []);
         Object.entries(state.modules || {}).forEach(([name, enabled]) => {
@@ -280,7 +414,9 @@
                 document.getElementById(`module-${name}`).classList.toggle('enabled', Boolean(enabled));
             }
         });
-        document.querySelectorAll('.step-link').forEach(el => el.classList.toggle('done', Number(el.dataset.nav) < Number(state.currentStep || 1)));
+        const reached = Math.min(Number(state.currentStep || 1),
+            !state.adminConfigured ? 2 : !state.domainVerified ? 3 : !secureOrigin(state) ? 4 : !state.websiteConfigured ? 5 : 8);
+        document.querySelectorAll('.step-link').forEach(el => el.classList.toggle('done', Number(el.dataset.nav) < reached));
         renderReview();
     }
 
@@ -296,32 +432,69 @@
     }
 
     async function saveAdmin() {
-        const password = val('adminNewPassword');
-        if (password !== val('adminConfirmPassword')) return toast('两次输入的新密码不一致', true);
-        await runAction('/api/setup/admin', {currentPassword:val('adminCurrentPassword'),userName:val('adminUserName'),email:val('adminEmail'),newPassword:password}, '管理员账号已更新', 3);
+        const password = document.getElementById('adminNewPassword').value;
+        const email = document.getElementById('adminEmail');
+        if (val('adminUserName').length < 2) return toast('管理员名称至少需要 2 个字符', true);
+        if (email.value && (email.value.length > 254 || !email.validity.valid)) return toast('管理员邮箱格式不正确', true);
+        if (Array.from(password).length < 10 || !/[a-zA-Z]/.test(password) || !/[0-9]/.test(password)
+                || /[\u0000-\u001f\u007f\u0085\u2028\u2029]/.test(password)) {
+            return toast('新密码至少 10 个字符，包含英文字母和数字，不能包含换行或控制字符', true);
+        }
+        if (new TextEncoder().encode(password).length > 72) return toast('新密码不能超过 72 字节', true);
+        if (password !== document.getElementById('adminConfirmPassword').value) {
+            return toast('两次输入的新密码不一致', true);
+        }
+        try {
+            await runAction('/api/setup/admin', {
+                currentPassword: document.getElementById('adminCurrentPassword').value,
+                userName: val('adminUserName'), email: val('adminEmail'), newPassword: password
+            }, '管理员账号已更新', 3);
+        } finally { clearAdminPasswords(); }
     }
 
     async function verifyDomain() {
+        document.getElementById('domainResult').style.display = 'none';
         busy(true, '正在验证 DNS 和 80 端口');
         try {
             const result = await api('/api/setup/domain/verify', {domain:val('setupDomain')});
-            document.getElementById('domainResult').style.display = 'block';
-            document.getElementById('domainResult').textContent = `验证通过，当前解析：${Array.from(result.data.addresses || []).join('、')}`;
-            document.getElementById('httpsDomain').textContent = result.data.domain;
-            toast(result.message); await loadStatus(false); goStep(4);
+            if (await loadStatus(false)) {
+                if (statusData.installation.domain !== result.data.domain || !statusData.installation.domainVerified) {
+                    throw new Error('域名记录已变化，请重新核对。');
+                }
+                document.getElementById('domainResult').style.display = 'block';
+                document.getElementById('domainResult').textContent = '验证通过，当前解析为 ' + Array.from(result.data.addresses || []).join('、');
+                goStep(4);
+                toast(result.message);
+            }
         } catch (error) { toast(error.message, true); } finally { busy(false); }
     }
 
     async function applyDomain() {
-        busy(true, '正在配置反向代理并签发 HTTPS 证书');
+        if (!statusData || document.getElementById('applyDomainBtn').disabled) return;
+        const domain = statusData.installation.domain;
+        if (domain !== val('setupDomain')) {
+            goStep(3);
+            return toast('域名已修改，请重新验证。', true);
+        }
+        busy(true, '正在配置并验证 HTTPS');
         try {
-            const result = await api('/api/setup/domain/apply', {domain:val('setupDomain')});
-            const target = result.data.url.replace('/setup', '/kuocaiadmin?setup=1');
-            const box = document.getElementById('httpsContinue');
-            box.style.display = 'block';
-            box.innerHTML = `HTTPS 已生效。<a href="${escapeHtml(target)}">通过新域名重新登录并继续</a>`;
-            toast(result.message); await loadStatus(false); goStep(5);
-        } catch (error) { toast(error.message, true); } finally { busy(false); }
+            const result = await api('/api/setup/domain/apply', {domain});
+            if (!await loadStatus(false)) return;
+            const state = statusData.installation;
+            const origin = secureOrigin(state);
+            if (!origin || domain !== state.domain || !result.data || result.data.url !== origin + '/setup') {
+                renderHttps({});
+                goStep(3);
+                return toast('站点信息已变化，请重新核对域名。', true);
+            }
+            if (origin === location.origin) {
+                goStep(5);
+            } else {
+                goStep(4);
+                document.getElementById('httpsLogin').focus();
+            }
+        } catch (error) { toast(error.message, true); }
+        finally { busy(false); }
     }
 
     async function saveWebsite() {
@@ -333,13 +506,13 @@
         const parent = document.getElementById(parentId);
         const row = document.createElement('div');
         row.className = 'module-row'; row.id = `module-${name}`;
-        row.innerHTML = `<div class="module-head"><strong>${moduleNames[name]}</strong><label class="switch"><input id="${name}Enabled" type="checkbox" onchange="toggleModule('${name}')"><span></span></label></div><div class="module-body"><div class="grid" id="${name}Fields"></div><div class="actions right"><button class="btn btn-secondary" onclick="testModule('${name}')"><i class="bi bi-plug"></i>测试连接</button><button class="btn btn-primary" onclick="saveModule('${name}')">保存配置</button></div></div>`;
+        row.innerHTML = `<div class="module-head"><strong>${moduleNames[name]}</strong><label class="switch"><input id="${name}Enabled" type="checkbox" aria-label="启用${moduleNames[name]}" onchange="toggleModule('${name}')"><span></span></label></div><div class="module-body"><div class="grid" id="${name}Fields"></div><div class="actions right"><button class="btn btn-secondary" onclick="testModule('${name}')"><i class="bi bi-plug"></i>测试连接</button><button class="btn btn-primary" onclick="saveModule('${name}')">保存配置</button></div></div>`;
         parent.appendChild(row);
         renderFields(name, schemas[name]);
     }
     function renderFields(name, schema) { renderFieldsInto(document.getElementById(`${name}Fields`), name, schema); }
     function renderFieldsInto(root, prefix, schema) {
-        root.innerHTML = schema.map(item => { const [key,label,type='text']=item; const id=`${prefix}_${key}`; return `<div class="field ${type==='textarea'?'full':''}"><label>${label}</label>${type==='textarea'?`<textarea id="${id}"></textarea>`:`<input id="${id}" type="${type}">`}</div>`; }).join('');
+        root.innerHTML = schema.map(item => { const [key,label,type='text']=item; const id=`${prefix}_${key}`; return `<div class="field ${type==='textarea'?'full':''}"><label for="${id}">${label}</label>${type==='textarea'?`<textarea id="${id}"></textarea>`:`<input id="${id}" type="${type}">`}</div>`; }).join('');
     }
 
     function toggleModule(name) {
@@ -354,39 +527,79 @@
     }
     function readFields(prefix, schema) { const data={}; schema.forEach(item => data[item[0]]=val(`${prefix}_${item[0]}`)); return data; }
 
-    async function testModule(name) { await runAction(`/api/setup/module/${name}/test`, modulePayload(name), `${moduleNames[name]}测试通过`); }
-    async function saveModule(name) { await runAction(`/api/setup/module/${name}/save`, modulePayload(name), `${moduleNames[name]}状态已保存`); }
+    async function testModule(name) {
+        busy(true, '正在测试连接');
+        try {
+            const result = await api(`/api/setup/module/${name}/test`, modulePayload(name));
+            toast(result.message || `${moduleNames[name]}测试通过`);
+        } catch (error) { toast(error.message, true); }
+        finally { busy(false); }
+    }
+
+    async function saveModule(name) {
+        const saved = await runAction(`/api/setup/module/${name}/save`, modulePayload(name), `${moduleNames[name]}状态已保存`);
+        if (saved) {
+            const root = document.getElementById('module-' + name);
+            root.querySelectorAll('input[type="password"], textarea').forEach(el => { el.value = ''; });
+        } else if (statusData && !document.getElementById(name + 'Enabled').checked) {
+            const enabled = statusData.installation.modules && statusData.installation.modules[name] === true;
+            document.getElementById(name + 'Enabled').checked = !!enabled;
+            document.getElementById('module-' + name).classList.toggle('enabled', !!enabled);
+        }
+    }
 
     async function runAction(url, payload, success, nextStep) {
         busy(true, '正在保存配置');
-        try { const result=await api(url,payload); toast(result.message || success); await loadStatus(false); if(nextStep) goStep(nextStep); }
-        catch(error){ toast(error.message,true); } finally { busy(false); }
+        try {
+            const result = await api(url, payload);
+            if (!await loadStatus(false)) return false;
+            if (nextStep) goStep(nextStep);
+            toast(result.message || success);
+            return true;
+        } catch (error) { toast(error.message, true); return false; }
+        finally { busy(false); }
     }
 
     function renderReview() {
         if (!statusData) return;
         const state=statusData.installation || {}, diagnostics=statusData.diagnostics || {};
-        const allServices=Object.values(diagnostics).every(item=>item.ok);
-        const rows=[ ['运行依赖',allServices],['管理员账号',state.adminConfigured],['域名解析',state.domainVerified],['HTTPS 访问',state.proxyConfigured],['网站基础配置',state.websiteConfigured]];
+        const allServices=['mysql','redis','mongodb','rabbitmq','minio'].every(
+            key => diagnostics[key] && diagnostics[key].ok === true
+        ) && Object.values(diagnostics).every(item => item && item.ok === true);
+        const rows=[ ['运行依赖',allServices],['管理员账号',state.adminConfigured],['域名解析',state.domainVerified],['HTTPS 访问',secureOrigin(state) === location.origin],['网站基础配置',state.websiteConfigured]];
         document.getElementById('review').innerHTML=rows.map(([name,ok])=>`<div class="review-row"><span>${name}</span><span class="badge ${ok?'ok':'fail'}">${ok?'已完成':'未完成'}</span></div>`).join('');
-        const complete=rows.every(row=>row[1]); document.getElementById('completeBtn').disabled=!complete;
+        const complete=rows.every(row=>row[1] === true); document.getElementById('completeBtn').disabled=!complete;
     }
 
     async function completeSetup() {
+        if (!statusData || document.getElementById('completeBtn').disabled ||
+                secureOrigin(statusData.installation) !== location.origin) return;
         busy(true,'正在完成初始化');
-        try { const result=await api('/api/setup/complete',{}); toast(result.message); window.location.href=result.data.redirect||'/dashboard'; }
+        try {
+            const result = await api('/api/setup/complete', {});
+            if (!result.data || result.data.redirect !== location.origin + '/dashboard') {
+                document.getElementById('completeBtn').disabled = true;
+                return toast('初始化结果需要核对，请重新登录管理员账号。', true);
+            }
+            window.location.assign('/dashboard');
+        }
         catch(error){toast(error.message,true);} finally{busy(false);}
     }
 
     async function api(url, body) {
-        const options={method:body===undefined?'GET':'POST',headers:{'Accept':'application/json','X-Requested-With':'XMLHttpRequest'}};
+        const options={cache:'no-store',method:body===undefined?'GET':'POST',headers:{'Accept':'application/json','X-Requested-With':'XMLHttpRequest'}};
         if(body!==undefined){options.headers['Content-Type']='application/json';options.body=JSON.stringify(body);}
         const response=await fetch(url,options); let data; try{data=await response.json();}catch(e){throw new Error(`服务器返回异常（HTTP ${response.status}）`);}
         if(!response.ok || data.code!=='SUCCESS') throw new Error(data.message || `请求失败（HTTP ${response.status}）`);
         return data;
     }
     function val(id){const el=document.getElementById(id);return el?el.value.trim():'';}
-    function busy(show,text){document.getElementById('busy').classList.toggle('visible',show);if(text)document.getElementById('busyText').textContent=text;}
+    function busy(show, text) {
+        if (show) clearNotice();
+        document.querySelector('.shell').inert = show;
+        document.getElementById('busy').classList.toggle('visible', show);
+        if (text) document.getElementById('busyText').textContent = text;
+    }
     function toast(message,error){const el=document.getElementById('toast');el.textContent=message;el.className=`toast${error?' error':''}`;el.style.display='block';clearTimeout(window.toastTimer);window.toastTimer=setTimeout(()=>el.style.display='none',4200);}
     function escapeHtml(value){return String(value===undefined?'':value).replace(/[&<>'"]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[ch]));}
 </script>

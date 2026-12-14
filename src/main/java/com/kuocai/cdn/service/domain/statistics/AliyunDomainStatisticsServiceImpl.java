@@ -16,7 +16,6 @@ import com.kuocai.cdn.service.CdnDomainStatisticsService;
 import com.kuocai.cdn.service.base.BaseService;
 import com.kuocai.cdn.util.KuocaiDateUtil;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import java.util.Collections;
@@ -30,10 +29,7 @@ public class AliyunDomainStatisticsServiceImpl extends BaseService<CdnDomain> im
 
     private final CdnDomainStatisticsService statisticsService;
 
-    private final Client aliyunCdnClient;
-
-    AliyunDomainStatisticsServiceImpl(@Qualifier("aliyunCdnClient") Client aliyunCdnClient, CdnDomainStatisticsService statisticsService) {
-        this.aliyunCdnClient = aliyunCdnClient;
+    AliyunDomainStatisticsServiceImpl(CdnDomainStatisticsService statisticsService) {
         this.statisticsService = statisticsService;
     }
 

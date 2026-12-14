@@ -4,6 +4,7 @@ import cn.hutool.core.date.DateTime;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
 import com.baidubce.services.cdn.CdnClient;
+import com.kuocai.cdn.api.baidu.cdn.BaiduCdnClientFactory;
 import com.baidubce.services.cdn.model.stat.GetMetricStatResponse;
 import com.baidubce.services.cdn.model.stat.GetStatMetricRequest;
 import com.baidubce.services.cdn.model.stat.StatDetail;
@@ -13,7 +14,6 @@ import com.kuocai.cdn.service.CdnDomainStatisticsService;
 import com.kuocai.cdn.service.base.BaseService;
 import com.kuocai.cdn.util.KuocaiDateUtil;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -25,18 +25,17 @@ import java.util.List;
 @Service
 public class BaiduDomainStatisticsServiceImpl extends BaseService<CdnDomain> implements ICdnStatisticsPlatformService {
     private final CdnDomainStatisticsService statisticsService;
-    private final CdnClient baiduCdnClient;
-
-    BaiduDomainStatisticsServiceImpl(@Qualifier("baiduCdnClient") CdnClient baiduCdnClient, CdnDomainStatisticsService statisticsService) {
+    BaiduDomainStatisticsServiceImpl(CdnDomainStatisticsService statisticsService) {
         this.statisticsService = statisticsService;
-        this.baiduCdnClient = baiduCdnClient;
     }
 
-    private CdnClient getClient() {
-        return baiduCdnClient;
+    private CdnClient getClient() throws BusinessException {
+        CdnClient active = BaiduCdnClientFactory.getClient();
+        if (active == null) throw new BusinessException("百度云 CDN 尚未配置，请先在后台保存配置");
+        return active;
     }
 
-    private JSONObject getUsageData(String domainName, DateTime start, DateTime end) {
+    private JSONObject getUsageData(String domainName, DateTime start, DateTime end) throws BusinessException {
         CdnClient client = getClient();
         JSONObject result = new JSONObject();
         JSONObject flux = new JSONObject();

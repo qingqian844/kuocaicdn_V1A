@@ -1,0 +1,14 @@
+/* Deliberately scoped: core login, payout, permissions and recovery controls stay native. */
+.kc-plugin-frame{display:block;border:0;width:100%;min-height:280px;background:#fff;border-radius:0 0 var(--kc-plugin-radius,12px) var(--kc-plugin-radius,12px)}
+.kc-plugin-slot{overflow:hidden;border:1px solid #dce3ee;border-radius:var(--kc-plugin-radius,12px);background:#fff;margin:20px 0;box-shadow:0 4px 20px #142a4410}
+.kc-plugin-slot-heading{font:600 14px/1.5 system-ui,sans-serif;margin:0;padding:14px 20px;border-bottom:1px solid #e8edf4;color:#284460;background:#f8fafc}
+[data-kuocai-slot]:empty{display:none}
+html[data-kuocai-plugin-theme=enabled] .content{background-color:var(--kc-plugin-background);color:var(--kc-plugin-foreground)}
+html[data-kuocai-plugin-theme=enabled] .content>.card,html[data-kuocai-plugin-theme=enabled] .content .kc-plugin-slot{border-radius:var(--kc-plugin-radius,12px)}
+html[data-kuocai-plugin-theme=enabled] .kc-plugin-navigation,html[data-kuocai-plugin-theme=enabled] .kc-plugin-slot-heading{color:var(--kc-plugin-accent,#2563eb)}
+@media(max-width:575px){.kc-plugin-slot{margin:14px 0}.kc-plugin-slot-heading{padding:12px 14px}.kc-plugin-frame{min-height:320px}}
+.kc-plugin-layout{margin:20px;padding:20px;border:1px solid #dce3ee;border-radius:12px;background:#fff;color:#18304a;max-width:100%;overflow-wrap:anywhere}
+.kc-plugin-layout h2{font:600 20px/1.4 system-ui,sans-serif;margin:0 0 12px}.kc-plugin-layout-actions,.kc-plugin-layout nav{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}
+.kc-plugin-layout button{padding:9px 14px;border:1px solid #b6c9df;background:#f3f7fc;border-radius:8px;color:#163c6a}.kc-plugin-layout button:focus-visible,.kc-plugin-layout a:focus-visible{outline:3px solid #377dff;outline-offset:3px}.kc-plugin-layout button:disabled{opacity:.6}
+.kc-plugin-layout-notice,.kc-plugin-layout-summary{padding:12px;background:#f2f6fb;border-radius:8px}.kc-plugin-layout [hidden]{display:none!important}
+@media(max-width:575px){.kc-plugin-layout{margin:12px;padding:14px}.kc-plugin-layout-actions button{flex:1 1 160px}}

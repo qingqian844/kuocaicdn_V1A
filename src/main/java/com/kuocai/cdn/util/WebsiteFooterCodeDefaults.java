@@ -23,8 +23,8 @@ public class WebsiteFooterCodeDefaults {
     private static String defaultHtml(WebsiteBaseConfigVo config) {
         String logo = text(config == null ? null : config.getWebsiteLogoImg(), "/front/assets/svg/logos/logo-white.svg");
         String icp = text(config == null ? null : config.getIcpNumber(), "请填写备案号");
-        String wechatQrCode = text(config == null ? null : config.getWechatQrCodeImg(), "/common/images/59872277_1707142593.jpeg");
-        String qqGroupQrCode = text(config == null ? null : config.getQqGroupQrCodeImg(), "/common/images/4583752_1709117981.jpeg");
+        String wechatQrCode = text(config == null ? null : config.getWechatQrCodeImg(), "");
+        String qqGroupQrCode = text(config == null ? null : config.getQqGroupQrCodeImg(), "");
 
         return ""
                 + "<footer id=\"footer\" class=\"custom-site-footer\">\n"
@@ -54,12 +54,12 @@ public class WebsiteFooterCodeDefaults {
                 + "          <li><a class=\"link-sm link-light\" href=\"/contact\">联系我们</a></li>\n"
                 + "        </ul>\n"
                 + "      </div>\n"
-                + "      <div class=\"col-sm\">\n"
+                + (wechatQrCode.isEmpty() && qqGroupQrCode.isEmpty() ? "" : "      <div class=\"col-sm\">\n"
                 + "        <div class=\"row\">\n"
-                + "          <div class=\"col-6 text-center\"><div style=\"max-width: 180px;\"><img src=\"" + escape(wechatQrCode) + "\" alt=\"公众号二维码\" class=\"img-fluid\" loading=\"lazy\"></div><h6 class=\"text-white mt-3\">公众号</h6></div>\n"
-                + "          <div class=\"col-6 text-center\"><div style=\"max-width: 180px;\"><img src=\"" + escape(qqGroupQrCode) + "\" alt=\"QQ群二维码\" class=\"img-fluid\" loading=\"lazy\"></div><h6 class=\"text-white mt-3\">QQ 群</h6></div>\n"
+                + (wechatQrCode.isEmpty() ? "" : "          <div class=\"col-6 text-center\"><div style=\"max-width: 180px;\"><img src=\"" + escape(wechatQrCode) + "\" alt=\"公众号二维码\" class=\"img-fluid\" loading=\"lazy\"></div><h6 class=\"text-white mt-3\">公众号</h6></div>\n")
+                + (qqGroupQrCode.isEmpty() ? "" : "          <div class=\"col-6 text-center\"><div style=\"max-width: 180px;\"><img src=\"" + escape(qqGroupQrCode) + "\" alt=\"QQ群二维码\" class=\"img-fluid\" loading=\"lazy\"></div><h6 class=\"text-white mt-3\">QQ 群</h6></div>\n")
                 + "        </div>\n"
-                + "      </div>\n"
+                + "      </div>\n")
                 + "    </div>\n"
                 + "    <div class=\"border-top border-white-10 my-7\"></div>\n"
                 + "    <div class=\"row\"><div class=\"col\"><p class=\"text-white mb-0\"><span>友情链接：</span> <a href=\"https://www.aiboce.com/\" title=\"AI拨测\" target=\"_blank\">AI拨测</a> &emsp; <a href=\"https://tance.cc/\" title=\"探测网\" target=\"_blank\">探测网</a> &emsp; <a href=\"https://6ke.li/whois/\" title=\"WHOIS查询\" target=\"_blank\">WHOIS查询</a></p></div></div>\n"

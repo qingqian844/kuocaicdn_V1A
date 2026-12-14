@@ -9,6 +9,7 @@ import com.kuocai.cdn.component.PreloadComponent;
 import com.kuocai.cdn.constant.ConfigBizTypeConstants;
 import com.kuocai.cdn.controller.base.BaseController;
 import com.kuocai.cdn.dto.resp.RespResult;
+import com.kuocai.cdn.util.MergeRouteUtil;
 import com.kuocai.cdn.api.volcengine.cdn.properties.VolcengineCdn;
 import com.kuocai.cdn.exception.BusinessException;
 import com.kuocai.cdn.service.CdnServiceAreaPolicyService;
@@ -28,12 +29,9 @@ import org.springframework.web.multipart.MultipartFile;
 import javax.annotation.Resource;
 import java.math.BigDecimal;
 import java.net.URL;
-import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
-import java.util.Set;
 
 /**
  * (SysConfig)控制器
@@ -43,7 +41,7 @@ import java.util.Set;
  */
 @RestController
 @RequestMapping(value = "SysConfig")
-@Scope(value = "session")
+@Scope(value = "request")
 public class SysConfigController extends BaseController {
 
     @Resource
@@ -690,22 +688,8 @@ public class SysConfigController extends BaseController {
     @PostMapping("saveMergeCdnApiConfig")
     @SysLog(module = "系统设置管理", describe = "保存或更新融合CDN配置")
     public RespResult saveMergeCdnApiConfig(MergeCdnApiConfigVo mergeCdnApiConfigVo) {
-        String huaweiWorkHours = mergeCdnApiConfigVo.getHuaweiWorkHours();
-        String volcanicWorkHours = mergeCdnApiConfigVo.getVolcanicWorkHours();
-        if (huaweiWorkHours.endsWith(";") || volcanicWorkHours.endsWith(";")) {
-            return RespResult.fail("时间规则不能以;结尾");
-        }
-        String pattern = "^(0?[0-9]|1[0-9]|2[0-3])(;(0?[0-9]|1[0-9]|2[0-3]))*$";
-        if (!huaweiWorkHours.matches(pattern) || !volcanicWorkHours.matches(pattern)) {
-            return RespResult.fail("时间规则配置不符合规范，输入内容只包含0到23的数字，并且每个数字以;分割");
-        }
-        Set<String> set1 = new HashSet<>(Arrays.asList(huaweiWorkHours.split(";")));
-        Set<String> set2 = new HashSet<>(Arrays.asList(volcanicWorkHours.split(";")));
-        Set<String> mergedSet = new HashSet<>(set1);
-        mergedSet.addAll(set2);
-        if (mergedSet.size() < set1.size() + set2.size()) {
-            return RespResult.fail("时间规则不可以包含相同的时间");
-        }
+        String error = MergeRouteUtil.validationError(mergeCdnApiConfigVo);
+        if (error != null) return RespResult.fail(error);
         service.saveConfig(mergeCdnApiConfigVo, ConfigBizTypeConstants.MERGE_CDN_API_CONFIG, loginUserId);
         preloadComponent.loadCdnApiConfig();
         return RespResult.success("更新成功");

@@ -417,8 +417,8 @@ public class CdnDomainController extends BaseController {
         if (accessResult != null) {
             return accessResult;
         }
-        if (!CdnRoute.isSelfHosted(cdnDomain.getRoute())) {
-            return RespResult.fail("仅自建 CDN 域名支持此重试操作");
+        if (!CdnRoute.isSelfHosted(cdnDomain.getRoute()) && !com.kuocai.cdn.plugin.adapter.ProviderRegistry.isPlugin(cdnDomain.getRoute())) {
+            return RespResult.fail("当前域名不支持此重试操作");
         }
         if (!"configure_failed".equals(cdnDomain.getDomainStatus())) {
             return RespResult.fail("当前域名状态无需重试配置");
@@ -646,6 +646,7 @@ public class CdnDomainController extends BaseController {
             return accessResult;
         }
         try {
+            com.kuocai.cdn.plugin.adapter.ProviderRetirement.prepare(cdnDomain.getId());
             ICdnPlatformService iCdnPlatformService = CdnPlatformFactory.getCdnPlatform(cdnDomain.getRoute());
             iCdnPlatformService.delete(cdnDomain);
             // 删除域名信息
@@ -676,6 +677,7 @@ public class CdnDomainController extends BaseController {
         if (accessResult != null) {
             return accessResult;
         }
+        com.kuocai.cdn.plugin.adapter.ProviderRetirement.prepare(cdnDomain.getId());
         if (CdnRoute.isMultiCdn(cdnDomain.getRoute())) {
             multiCdnDomainService.forceCleanup(cdnDomain);
         }

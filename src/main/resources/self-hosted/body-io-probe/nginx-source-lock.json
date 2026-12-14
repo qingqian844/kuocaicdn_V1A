@@ -1,0 +1,7 @@
+{
+  "version": "1.28.0",
+  "sourceUrl": "https://nginx.org/download/nginx-1.28.0.tar.gz",
+  "sha256": "c6b5c6b086c0df9d3ca3ff5e084c1d0ef909e6038279c71c1c3e985f576ff76a",
+  "length": 1280111,
+  "verification": "HTTPS download and SHA256 pin; upstream signature not independently verified; no Linux build yet"
+}

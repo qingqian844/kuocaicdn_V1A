@@ -47,7 +47,7 @@ import static com.kuocai.cdn.util.KuocaiBaseUtil.*;
  */
 @Slf4j
 @Service
-public class CdnDomainStatisticsService {
+public class CdnDomainStatisticsService implements com.kuocai.cdn.service.usage.NativeLegacyUsageCaptureOwner {
 
     @Autowired
     private CdnDomainService cdnDomainService;
@@ -63,6 +63,15 @@ public class CdnDomainStatisticsService {
 
     @Autowired
     private CdnDomainRouteBindingService routeBindingService;
+
+    @Autowired(required = false)
+    private NativeUsageCaptureService nativeUsageCaptures;
+
+    @Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<com.kuocai.cdn.service.usage.NativeUsageCaptureSource> nativeUsageSources;
+    @Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<com.kuocai.cdn.plugin.adapter.ProviderNativeService> legacyProviderSources;
+
     /**
      * 清理所有统计缓存（用于修复峰值计算问题后清理错误缓存）
      */
@@ -89,6 +98,11 @@ public class CdnDomainStatisticsService {
      */
     public void refreshStatisticsCache() {
         List<CdnDomain> cdnDomains = cdnDomainService.queryAll();
+        // A new site has nothing to prefetch. Never generate a provider/billing record here.
+        if (Assert.isEmpty(cdnDomains)) {
+            log.info("暂无域名，跳过统计缓存刷新");
+            return;
+        }
         String domainNames = cdnDomains.stream().map(CdnDomain::getDomainName).sorted().collect(Collectors.joining(","));
         DateTime start = getTodayStart();
         DateTime end = getTomorrowStart();
@@ -151,26 +165,8 @@ public class CdnDomainStatisticsService {
         List<CdnDomain> cdnDomains = cdnDomainService.queryByUserId(userId);
         int domainCount = cdnDomains.size();
 
-        // 查询证书总数
-        long certificateCount = 0;
-        JSONObject certificateInfo = new JSONObject();
-        try {
-            certificateInfo = httpsCertificateService.queryCertificateInfosByPage(new CertificateVo());
-        } catch (Exception e) {
-            log.error("查询HTTPS证书信息失败，将使用默认空值继续执行，用户ID：{}", userId, e);
-            certificateInfo.put("https", new JSONArray());
-        }
+        long certificateCount = countDashboardCertificates(cdnDomains);
 
-        if (Assert.notEmpty(cdnDomains)) {
-            List<String> domainIds = cdnDomains.stream().map(CdnDomain::getDomainId).collect(Collectors.toList());
-            JSONArray https = (JSONArray) certificateInfo.get("https");
-            for (Object http : https) {
-                JSONObject httpObject = (JSONObject) http;
-                if (domainIds.contains(httpObject.get("domainId").toString())) {
-                    certificateCount++;
-                }
-            }
-        }
         // 获取用户总数
         long userCount = sysUserService.countByWrapper(new QueryWrapper<>());
 
@@ -186,6 +182,36 @@ public class CdnDomainStatisticsService {
         return result;
     }
 
+    /** 新账号没有可匹配的厂商域名时，首页无需等待外部证书查询。 */
+    private long countDashboardCertificates(List<CdnDomain> domains) {
+        Set<String> owned = new HashSet<>();
+        for (CdnDomain domain : domains) {
+            if (domain != null && Assert.notEmpty(domain.getDomainId())) {
+                owned.add(domain.getDomainId());
+            }
+        }
+        if (owned.isEmpty()) return 0L;
+
+        JSONObject response;
+        try {
+            response = httpsCertificateService.queryCertificateInfosByPage(new CertificateVo());
+        } catch (BusinessException | RuntimeException unavailable) {
+            log.warn("首页证书统计暂不可用：{}", unavailable.getClass().getSimpleName());
+            return 0L;
+        }
+        Object rows = response == null ? null : response.get("https");
+        if (!(rows instanceof Collection<?>)) return 0L;
+        long count = 0L;
+        for (Object row : (Collection<?>) rows) {
+            if (!(row instanceof Map<?, ?>)) continue;
+            Object id = ((Map<?, ?>) row).get("domainId");
+            if ((id instanceof String || id instanceof Number) && owned.contains(id.toString())) {
+                count++;
+            }
+        }
+        return count;
+    }
+
     /**
      * 这个是查询统计的通用接口，请使用这个
      * @param cdnDomains
@@ -197,8 +223,240 @@ public class CdnDomainStatisticsService {
      * @throws BusinessException
      */
     public JSONObject mergeAllPlatForm(List<CdnDomain> cdnDomains, DateTime start, DateTime end, String type, Long userId) throws BusinessException {
+        return mergeAllPlatForm(cdnDomains, start, end, type, userId, true);
+    }
+
+    /** Fresh native-owner read; no display-cache read/write. Not a source finality proof. */
+    public JSONObject mergeAllPlatFormFresh(List<CdnDomain> cdnDomains, DateTime start, DateTime end, String type, Long userId) throws BusinessException {
+        return mergeAllPlatForm(cdnDomains, start, end, type, userId, false);
+    }
+
+    /** Reads each exact resource once, then projects the persisted Resource and Visits together. */
+    public com.kuocai.cdn.service.usage.CapturedBillingStatistics captureForBilling(
+            com.kuocai.cdn.service.usage.NativeUsageCaptureRequest request) throws BusinessException {
+        if (request == null || request.targets.isEmpty() || request.selections.isEmpty()
+                || nativeUsageCaptures == null || nativeUsageSources == null) {
+            throw new BusinessException("NATIVE_CAPTURE_SOURCE_UNAVAILABLE");
+        }
+        com.kuocai.cdn.service.usage.CapturedBillingStatistics replay=nativeUsageCaptures.findSealedForRequest(request);
+        if(replay!=null)return replay; // Repository reload includes current original-owner authorization checks.
+        Map<String, com.kuocai.cdn.service.usage.NativeUsageCaptureRequest.Target> targets = new LinkedHashMap<>();
+        Set<String> physical = new HashSet<>();
+        for (com.kuocai.cdn.service.usage.NativeUsageCaptureRequest.Target target : request.targets) {
+            if (targets.put(target.memberKey, target) != null
+                    || target.identity.proven() && !physical.add(target.identity.generationId)) {
+                throw new BusinessException("NATIVE_CAPTURE_DUPLICATE_CANONICAL_RESOURCE");
+            }
+        }
+        Map<String, com.kuocai.cdn.service.usage.CapturedUsageMember> members = new LinkedHashMap<>();
+        Map<String, com.kuocai.cdn.service.usage.NativeUsageCaptureSource> owners = new LinkedHashMap<>();
+        for (com.kuocai.cdn.service.usage.NativeUsageCaptureRequest.Target target : targets.values()) {
+            if (target.measurementMode == com.kuocai.cdn.service.usage.NativeUsageCaptureRequest.MeasurementMode.LEGACY_UNPROVEN) {
+                members.put(target.memberKey, captureLegacyForBilling(request,target));
+                continue;
+            }
+            com.kuocai.cdn.service.usage.NativeUsageCaptureSource selected = null;
+            for (com.kuocai.cdn.service.usage.NativeUsageCaptureSource source : nativeUsageSources) {
+                if (source.supports(target)) {
+                    if (selected != null) throw new BusinessException("NATIVE_CAPTURE_SOURCE_AMBIGUOUS");
+                    selected = source;
+                }
+            }
+            if (selected == null) throw new BusinessException("NATIVE_CAPTURE_SOURCE_UNAVAILABLE");
+            selected.requireCurrent(target);
+            com.kuocai.cdn.service.usage.CapturedUsageMember member = selected.capture(request, target);
+            if (member == null || !request.requestId.equals(member.requestId)
+                    || !com.kuocai.cdn.service.usage.UsageJson.canonical(target.json()).equals(
+                    com.kuocai.cdn.service.usage.UsageJson.canonical(member.target.json()))) {
+                throw new BusinessException("NATIVE_CAPTURE_MEMBER_SCOPE_CHANGED");
+            }
+            JSONObject raw = new JSONObject();
+            raw.put(RESOURCE, member.rawResourceDto());
+            raw.put(VISITS, member.rawVisitsDto());
+            requireFreshNativeProjection(raw, RESOURCE);
+            requireFreshNativeProjection(raw, VISITS);
+            members.put(target.memberKey, member);
+            owners.put(target.memberKey, selected);
+        }
+        DateTime start = new DateTime(request.periodStart), end = new DateTime(request.periodEnd);
+        Map<String, JSONObject> projections = new LinkedHashMap<>();
+        for (com.kuocai.cdn.service.usage.NativeUsageCaptureRequest.Selection selection : request.selections) {
+            if (selection.memberKeys.isEmpty() || projections.containsKey(selection.selectionId)
+                    || new HashSet<>(selection.memberKeys).size() != selection.memberKeys.size()) {
+                throw new BusinessException("NATIVE_CAPTURE_SELECTION_INVALID");
+            }
+            ResourceStatistics resource = new ResourceStatistics();
+            VisitsStatistics visits = new VisitsStatistics();
+            long edge = 0, origin = 0, requests = 0, hitBytes = 0, hits = 0;
+            for (String key : selection.memberKeys) {
+                com.kuocai.cdn.service.usage.CapturedUsageMember member = members.get(key);
+                if (member == null) throw new BusinessException("NATIVE_CAPTURE_SELECTION_MEMBER_MISSING");
+                JSONObject rawResource = member.rawResourceDto(), rawVisits = member.rawVisitsDto();
+                try {
+                    if (selection.projection == com.kuocai.cdn.service.usage.NativeUsageCaptureRequest.Projection.RESOURCE) {
+                        if(rawResource==null)throw new BusinessException("NATIVE_CAPTURE_REQUIRED_RESOURCE_MISSING");
+                        edge = Math.addExact(edge, rawResource.getJSONObject("resource_summary").getLongValue("flux"));
+                        origin = Math.addExact(origin, rawResource.getJSONObject("resource_summary").getLongValue("bs_flux"));
+                        Math.addExact(edge, origin);
+                    } else {
+                        if(rawVisits==null)throw new BusinessException("NATIVE_CAPTURE_REQUIRED_VISITS_MISSING");
+                        requests = Math.addExact(requests, rawVisits.getJSONObject("visits_summary").getLongValue("req_num"));
+                        hitBytes = Math.addExact(hitBytes, rawVisits.getJSONObject("visits_summary").getLongValue("hit_flux"));
+                        hits = Math.addExact(hits, rawVisits.getJSONObject("visits_summary").getLongValue("hit_num"));
+                    }
+                } catch (ArithmeticException overflow) {
+                    throw new BusinessException("NATIVE_CAPTURE_SUM_OVERFLOW");
+                }
+                if (selection.projection == com.kuocai.cdn.service.usage.NativeUsageCaptureRequest.Projection.RESOURCE) {
+                    resource = mergeResourceData(resource, rawResource.toJavaObject(ResourceStatistics.class));
+                } else {
+                    visits = mergeVisitsData(visits, rawVisits.toJavaObject(VisitsStatistics.class));
+                }
+            }
+            JSONObject outer = new JSONObject();
+            String type = selection.projection == com.kuocai.cdn.service.usage.NativeUsageCaptureRequest.Projection.RESOURCE ? RESOURCE : VISITS;
+            if (RESOURCE.equals(type)) outer.put(RESOURCE, ensureCapturedResourceStatistics(resource, getLabels(start, end).size()));
+            else outer.put(VISITS, visits);
+            // Preserve the original display/billing projection, including access_flux_byte and HTTPS req_num.
+            outer = calcVirtualData(request.userId, outer, type);
+            projections.put(selection.selectionId, outer);
+        }
+        for (Map.Entry<String, com.kuocai.cdn.service.usage.NativeUsageCaptureSource> owner : owners.entrySet()) {
+            owner.getValue().requireCurrent(targets.get(owner.getKey()));
+        }
+        for (com.kuocai.cdn.service.usage.NativeUsageCaptureRequest.Target target:targets.values()) {
+            if(target.measurementMode==com.kuocai.cdn.service.usage.NativeUsageCaptureRequest.MeasurementMode.LEGACY_UNPROVEN)requireLegacyCurrent(target);
+        }
+        JSONObject context = new JSONObject(true);
+        context.put("projection", "original-native-statistics-v1");
+        context.put("userId", request.userId);
+        context.put("periodStart", request.periodStart);
+        context.put("periodEnd", request.periodEnd);
+        context.put("zone", TimeZone.getDefault().getID());
+        context.put("labels", getLabels(start, end));
+        context.put("implementationSha256", capturedProjectionImplementationSha256());
+        return nativeUsageCaptures.sealBatch(request, new ArrayList<>(members.values()), projections,
+                com.kuocai.cdn.service.usage.UsageJson.hash(com.kuocai.cdn.service.usage.UsageJson.canonical(context)));
+    }
+
+    /** Reuses the original account/license factory without making another statistics query. */
+    @Override public void requireLegacyCurrent(com.kuocai.cdn.service.usage.NativeUsageCaptureRequest.Target target) throws BusinessException {
+        if(target==null||target.measurementMode!=com.kuocai.cdn.service.usage.NativeUsageCaptureRequest.MeasurementMode.LEGACY_UNPROVEN
+                ||!shouldIncludeStatisticsDomain(target.domain(),target.aliasRoute))throw new BusinessException("NATIVE_LEGACY_CAPTURE_DOMAIN_INVALID");
+        try {
+            CdnStatisticsPlatformFactory.getCdnPlatform(target.aliasRoute);
+            if(com.kuocai.cdn.plugin.adapter.ProviderRegistry.isPlugin(target.aliasRoute)) {
+                com.kuocai.cdn.plugin.adapter.ProviderNativeService owner=legacyProviderSources==null?null:legacyProviderSources.getIfUnique();
+                if(owner==null)throw new BusinessException("NATIVE_LEGACY_CAPTURE_PROVIDER_OWNER_UNAVAILABLE");
+                owner.requireCurrentUsage(com.kuocai.cdn.plugin.adapter.ProviderRegistry.current().resolve(target.aliasRoute),target.domain());
+            }
+        } catch(BusinessException failure) {throw failure;}
+        catch(Exception failure) {throw new BusinessException("NATIVE_LEGACY_CAPTURE_AUTHORIZATION_CHANGED").setCause(failure);}
+    }
+
+    protected com.kuocai.cdn.service.usage.CapturedUsageMember captureLegacyForBilling(
+            com.kuocai.cdn.service.usage.NativeUsageCaptureRequest request,
+            com.kuocai.cdn.service.usage.NativeUsageCaptureRequest.Target target) throws BusinessException {
+        requireLegacyCurrent(target);
+        boolean resource=false,visits=false;
+        for(com.kuocai.cdn.service.usage.NativeUsageCaptureRequest.Selection selection:request.selections)if(selection.memberKeys.contains(target.memberKey)) {
+            resource|=selection.projection==com.kuocai.cdn.service.usage.NativeUsageCaptureRequest.Projection.RESOURCE;
+            visits|=selection.projection==com.kuocai.cdn.service.usage.NativeUsageCaptureRequest.Projection.VISITS;
+        }
+        if(!resource&&!visits)throw new BusinessException("NATIVE_LEGACY_CAPTURE_SELECTION_MISSING");
+        JSONObject rawResource=null,rawVisits=null;
+        {
+            if(resource) {JSONObject raw=queryStatisticsNoVirtual(target.domainName,target.aliasRoute,new DateTime(request.periodStart),new DateTime(request.periodEnd),RESOURCE,request.userId);requireFreshNativeProjection(raw,RESOURCE);rawResource=raw.getJSONObject(RESOURCE);}
+            if(visits) {JSONObject raw=queryStatisticsNoVirtual(target.domainName,target.aliasRoute,new DateTime(request.periodStart),new DateTime(request.periodEnd),VISITS,request.userId);requireFreshNativeProjection(raw,VISITS);rawVisits=raw.getJSONObject(VISITS);}
+        }
+        requireLegacyCurrent(target);
+        com.kuocai.cdn.service.usage.LegacyUsageMember member=nativeUsageCaptures.recordLegacyRead(request,target,
+                new com.kuocai.cdn.service.usage.LegacyUsageMember.RawDtos(rawResource,rawVisits),"original-native-statistics-legacy-v1",request.requestId+":"+target.memberKey);
+        return nativeUsageCaptures.publishLegacyMember(member);
+    }
+
+    private static String capturedProjectionImplementationSha256() {
+        try (java.io.InputStream input = CdnDomainStatisticsService.class.getResourceAsStream("CdnDomainStatisticsService.class")) {
+            if (input == null) throw new IllegalStateException("NATIVE_CAPTURE_IMPLEMENTATION_UNAVAILABLE");
+            java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] buffer = new byte[8192]; int read;
+            while ((read = input.read(buffer)) != -1) digest.update(buffer, 0, read);
+            StringBuilder hex = new StringBuilder();
+            for (byte value : digest.digest()) hex.append(String.format(Locale.ROOT, "%02x", value & 255));
+            return hex.toString();
+        } catch (java.io.IOException | java.security.NoSuchAlgorithmException failure) {
+            throw new IllegalStateException("NATIVE_CAPTURE_IMPLEMENTATION_UNAVAILABLE", failure);
+        }
+    }
+
+    private ResourceStatistics ensureCapturedResourceStatistics(ResourceStatistics resourceStatistics, int pointCount) {
+        ResourceStatistics result = resourceStatistics == null ? new ResourceStatistics() : resourceStatistics;
+        if (result.getResource_summary() == null) {
+            result.setResource_summary(new ResourceStatistics.ResourceSummary());
+        }
+        if (result.getResource_detail() == null) {
+            result.setResource_detail(new ResourceStatistics.ResourceDetail());
+        }
+        result.getResource_detail().setBw(ensureCapturedLongSeries(result.getResource_detail().getBw(), pointCount));
+        result.getResource_detail().setBs_bw(ensureCapturedLongSeries(result.getResource_detail().getBs_bw(), pointCount));
+        result.getResource_detail().setFlux(ensureCapturedLongSeries(result.getResource_detail().getFlux(), pointCount));
+        result.getResource_detail().setBs_flux(ensureCapturedLongSeries(result.getResource_detail().getBs_flux(), pointCount));
+        return result;
+    }
+
+    private List<Long> ensureCapturedLongSeries(List<Long> values, int pointCount) {
+        if (values != null) {
+            return values;
+        }
+        List<Long> result = new ArrayList<>(Math.max(pointCount, 0));
+        for (int i = 0; i < pointCount; i++) {
+            result.add(0L);
+        }
+        return result;
+    }
+
+    // Render empty charts only for an explicitly empty selection. Missing provider data
+    // for an existing selection must still follow the normal failure/incompleteness path.
+    private JSONObject emptyCharts(DateTime start, DateTime end, String type, Long userId) {
+        List<String> labels = getLabels(start, end);
+        int size = labels.size();
+        JSONObject result = new JSONObject();
+        if (RESOURCE.equals(type) || ALL.equals(type)) {
+            result.put(RESOURCE, ensureCapturedResourceStatistics(null, size));
+        }
+        if (VISITS.equals(type) || ALL.equals(type)) {
+            VisitsStatistics visits = new VisitsStatistics();
+            visits.setVisits_summary(new VisitsStatistics.VisitsSummary(0L, 0L, 0L));
+            List<Long> zero = Collections.nCopies(size, 0L);
+            visits.setVisits_detail(new VisitsStatistics.VisitsDetail(zero, zero, zero));
+            result.put(VISITS, visits);
+        }
+        if (HTTP_CODE_STATUS.equals(type) || ALL.equals(type)) {
+            HttpCodeStatusStatistics status = new HttpCodeStatusStatistics();
+            List<Long> totals = Collections.nCopies(4, 0L);
+            List<Object[]> series = new ArrayList<>();
+            for (int i = 0; i < 4; i++) series.add(Collections.nCopies(size, 0L).toArray());
+            status.setStatus_summary(totals);
+            status.setBs_status_summary(totals);
+            status.setStatus_detail(series);
+            status.setBs_status_detail(series);
+            result.put(HTTP_CODE_STATUS, status);
+        }
+        result = calcVirtualData(userId, result, type);
+        result.put("labels", labels);
+        return result;
+    }
+
+    private JSONObject mergeAllPlatForm(List<CdnDomain> cdnDomains, DateTime start, DateTime end, String type, Long userId, boolean useCache) throws BusinessException {
+        if (cdnDomains == null || (!useCache && cdnDomains.isEmpty())) {
+            throw new BusinessException("STATISTICS_INCOMPLETE: 缺少统计对象");
+        }
+        if (cdnDomains.isEmpty()) return emptyCharts(start, end, type, userId);
         if (routeBindingService != null) {
             cdnDomains = routeBindingService.expandForStatistics(cdnDomains);
+        }
+        if (Assert.isEmpty(cdnDomains)) {
+            throw new BusinessException("STATISTICS_INCOMPLETE: 未找到有效的统计线路");
         }
         // 设置默认路由，如果没有设置，则使用默认的
         for (CdnDomain cdnDomain : cdnDomains) {
@@ -218,7 +476,7 @@ public class CdnDomainStatisticsService {
         if (!start.after(now) && end.after(now)) {
             key = key + ":rt:" + DateUtil.format(now, "yyyyMMddHHmm");
         }
-        JSONObject cacheData = JedisUtil.getJson(key);
+        JSONObject cacheData = useCache ? JedisUtil.getJson(key) : null;
         if (Assert.notEmpty(cacheData)) {
             return cacheData;
         }
@@ -246,7 +504,10 @@ public class CdnDomainStatisticsService {
                     // 统计接口按域名查询，火山/阿里等线路可能没有独立 domainId。
                     .filter(d -> shouldIncludeStatisticsDomain(d, route))
                     .collect(Collectors.toList());
-            if (Assert.isEmpty(cdnDomainListForRoute)) {
+            if (!useCache && cdnDomainListForRoute.size() != cdnDomainEntry.getValue().size()) {
+                    throw new BusinessException("STATISTICS_INCOMPLETE: 原域名批次存在不可计量成员");
+                }
+                if (Assert.isEmpty(cdnDomainListForRoute)) {
                 continue;
             }
 
@@ -263,7 +524,7 @@ public class CdnDomainStatisticsService {
             }
 
             for (List<CdnDomain> groupToQuery : processingGroups) {
-                Integer queryMax = QueryStatisticsEnum.convert(route).getQueryMax();
+                Integer queryMax = com.kuocai.cdn.plugin.adapter.ProviderRegistry.isPlugin(route) ? 1 : QueryStatisticsEnum.convert(route).getQueryMax();
                 if (CdnRoute.KINGSOFT.getCode().equals(route)) {
                     int timePoints = calcTimePointsForKingsoft(start, end);
                     int maxByPoints = Math.max(1, 10000 / Math.max(1, timePoints));
@@ -281,6 +542,7 @@ public class CdnDomainStatisticsService {
                     }
                     try {
                         JSONObject jsonObject = queryStatisticsNoVirtual(domainNames, route, start, end, type, userId);
+                            if (!useCache) requireFreshNativeProjection(jsonObject, type);
                         switch (type) {
                             case RESOURCE:
                                 ResourceStatistics resourceStatistics = jsonObject.getObject(RESOURCE, ResourceStatistics.class);
@@ -306,6 +568,8 @@ public class CdnDomainStatisticsService {
                                 break;
                         }
                     } catch (BusinessException e) {
+                            if (!useCache) throw e;
+                            if(com.kuocai.cdn.plugin.adapter.ProviderRegistry.isPlugin(route)) throw e;
                         String msg = e.getMessage();
                         if (msg != null && msg.contains("账号下无此域名")) {
                             log.warn("统计忽略无效域名批次：route={}, domains={}, msg={}", route, domainNames, msg);
@@ -340,10 +604,72 @@ public class CdnDomainStatisticsService {
         result = calcVirtualData(userId, result, type);
         List<String> labels = getLabels(start, end);
         result.put("labels", labels);
-        if (!hasSkippedStatisticsFailure) {
+        if (hasSkippedStatisticsFailure) result.put("statisticsIncomplete", true);
+        if (useCache && !hasSkippedStatisticsFailure) {
             JedisUtil.setJson(key, result, KuoCaiConstants.smartCacheTime(start, end));
             log.info("Redis中设置缓存，key：{}", key);
         }
+        return result;
+    }
+
+    /** Projection shape only. Exact coverage/epochs/finality remain the source owner's responsibility. */
+    static void requireFreshNativeProjection(JSONObject data, String type) throws BusinessException {
+        if (data == null || Boolean.TRUE.equals(data.getBoolean("statisticsIncomplete"))) {
+            throw new BusinessException("STATISTICS_INCOMPLETE: 原统计批次缺失或不完整");
+        }
+        if (RESOURCE.equals(type) || ALL.equals(type)) {
+            JSONObject resource = data.getJSONObject(RESOURCE);
+            JSONObject summary = resource == null ? null : resource.getJSONObject("resource_summary");
+            JSONObject detail = resource == null ? null : resource.getJSONObject("resource_detail");
+            if (summary == null || summary.getLong("flux") == null || detail == null || detail.getJSONArray("flux") == null) {
+                throw new BusinessException("STATISTICS_INCOMPLETE: 原流量摘要缺失");
+            }
+        }
+        if (VISITS.equals(type) || ALL.equals(type)) {
+            JSONObject visits = data.getJSONObject(VISITS);
+            JSONObject summary = visits == null ? null : visits.getJSONObject("visits_summary");
+            JSONObject detail = visits == null ? null : visits.getJSONObject("visits_detail");
+            if (summary == null || summary.getLong("req_num") == null || detail == null || detail.getJSONArray("req_num") == null) {
+                throw new BusinessException("STATISTICS_INCOMPLETE: 原请求摘要缺失");
+            }
+        }
+    }
+
+    /** One source's full window; never sums per-hour or multi-route truncated Top100. */
+    public JSONObject queryTopUriFresh(CdnDomain domain, DateTime start, DateTime end, Long userId) throws BusinessException {
+        return queryTopUriFresh(domain, null, start, end, userId);
+    }
+    public JSONObject queryTopUriFresh(CdnDomain parent, Long bindingId, DateTime start, DateTime end, Long userId) throws BusinessException {
+        if (parent == null || parent.getId() == null) throw new BusinessException("TOP_URI_DOMAIN_INVALID");
+        if (!CdnRoute.isMultiCdn(parent.getRoute())) {
+            if (bindingId != null) throw new BusinessException("TOP_URI_BINDING_INVALID");
+            return queryTopUriResourceFresh(parent, start, end, userId);
+        }
+        if (bindingId == null || routeBindingService == null) throw new BusinessException("TOP_URI_ROUTE_REQUIRED: 请选择原持久绑定的具体线路");
+        com.kuocai.cdn.entity.CdnDomainRouteBinding selected = null;
+        for (com.kuocai.cdn.entity.CdnDomainRouteBinding binding : routeBindingService.listActiveByDomainId(parent.getId())) {
+            if (bindingId.equals(binding.getId()) && java.util.Objects.equals(parent.getUserId(), binding.getUserId())
+                    && parent.getId().equals(binding.getDomainId()) && java.util.Objects.equals(parent.getDomainName(), binding.getDomainName())) selected = binding;
+        }
+        if (selected == null) throw new BusinessException("TOP_URI_BINDING_INVALID: 当前线路归属已变化");
+        String before = JSONObject.toJSONString(selected);
+        JSONObject result = queryTopUriResourceFresh(routeBindingService.toChildDomain(parent, selected), start, end, userId);
+        boolean current = false;
+        for (com.kuocai.cdn.entity.CdnDomainRouteBinding binding : routeBindingService.listActiveByDomainId(parent.getId())) {
+            if (bindingId.equals(binding.getId()) && before.equals(JSONObject.toJSONString(binding))) current = true;
+        }
+        if (!current) throw new BusinessException("TOP_URI_BINDING_CHANGED: 线路已变化，请重新查询");
+        return result;
+    }
+    private JSONObject queryTopUriResourceFresh(CdnDomain domain, DateTime start, DateTime end, Long userId) throws BusinessException {
+        if (domain == null || domain.getDomainName() == null || domain.getRoute() == null || CdnRoute.isMultiCdn(domain.getRoute())
+                || start == null || end == null || start.getTime() < 0 || end.getTime() <= start.getTime()
+                || end.getTime() - start.getTime() > 7L * 86400000L || end.getTime() > System.currentTimeMillis()) {
+            throw new BusinessException("TOP_URI_WINDOW_INVALID: 仅允许具体原线路的完整七天以内历史窗口");
+        }
+        JSONObject result = queryStatisticsNoVirtual(domain.getDomainName(), domain.getRoute(), start, end, TOP_URI, userId);
+        TopUri top = result == null ? null : result.getObject(TOP_URI, TopUri.class);
+        if (top == null || top.getReqNumResult() == null || top.getFluxResult() == null) throw new BusinessException("TOP_URI_INCOMPLETE: URI原统计来源没有返回完整排名");
         return result;
     }
 
@@ -351,6 +677,10 @@ public class CdnDomainStatisticsService {
         ICdnStatisticsPlatformService platformService = CdnStatisticsPlatformFactory.getCdnPlatform(route);
         JSONObject result = new JSONObject();
         switch (type) {
+            case TOP_URI:
+                try { result.put(TOP_URI, platformService.queryTopUri(domainName, start, end)); }
+                catch (Exception e) { throw new BusinessException(e.getMessage()).setCause(e); }
+                break;
             case RESOURCE:
                 try {
                     result.put(RESOURCE, platformService.queryResourceStatistics(domainName, start, end));

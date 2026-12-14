@@ -311,8 +311,9 @@
                                         <label for="email" class="col-sm-3 col-form-label form-label">邮箱地址</label>
 
                                         <div class="col-sm-9">
-                                            <input type="email" class="form-control" id="email" maxlength="30"
-                                                   placeholder="请输入邮箱地址">
+                                            <input type="email" class="form-control" id="email" autocomplete="off"
+                                                   placeholder="请输入邮箱地址" aria-describedby="loginContactHelp">
+                                            <small id="loginContactHelp" class="form-text">普通用户使用手机号或邮箱登录，请至少填写一项。</small>
                                         </div>
                                     </div>
                                     <!-- End Form -->
@@ -322,7 +323,7 @@
                                         <label for="phone" class="col-sm-3 col-form-label form-label">手机号码</label>
 
                                         <div class="col-sm-9">
-                                            <input type="number" class="form-control" id="phone" maxlength="11"
+                                            <input type="number" class="form-control" id="phone" maxlength="11" aria-describedby="loginContactHelp"
                                                    placeholder="请输入手机号码">
                                         </div>
                                     </div>
@@ -334,8 +335,10 @@
                                                class="col-sm-3 col-form-label form-label">登录密码</label>
 
                                         <div class="col-sm-9">
-                                            <input type="password" class="form-control" id="password" maxlength="16"
+                                            <input type="password" class="form-control" id="password" autocomplete="new-password" aria-describedby="passwordHint passwordError"
                                                    placeholder="请输入登录密码">
+                                            <div class="form-text" id="passwordHint">请输入 8 至 16 位字母、数字或常用符号。</div>
+                                            <div id="passwordError" class="invalid-feedback" role="alert"></div>
                                         </div>
                                     </div>
                                     <!-- End Form -->
@@ -418,6 +421,7 @@
                                                           "placeholder": "选择用户角色",
                                                           "hideSearch": true
                                                         }'>
+                                                    <option value="" selected disabled>请选择用户角色</option>
                                                     <option th:each="r: ${roles}" th:value="${r.id}"
                                                             th:text="${r.roleName}"></option>
                                                 </select>
@@ -436,7 +440,7 @@
                                             <div class="tom-select-custom">
                                                 <select class="js-select form-select" autocomplete="off" id="autoBalance"
                                                         data-hs-tom-select-options='{
-                                                          "placeholder": "修改状态",
+                                                          "placeholder": "修改状态"
                                                         }'>
                                                     <option value="1">开启</option>
                                                     <option value="0">关闭</option>
@@ -544,11 +548,11 @@
 
 
 <script th:src="@{common/layer/layer.js}"></script>
-<script th:src="@{common/util/reg.js}"></script>
+<script th:src="@{common/util/reg.js(v='53d9f98718d4db9d')}"></script>
 <script th:src="@{common/custom.js}"></script>
-<script th:src="@{common/custom_ceo.js(v='20260719-logout-fix')}"></script>
+<script th:src="@{common/custom_ceo.js(v='5d20baa3a39e2b21')}"></script>
 <script th:src="@{common/custom_cmo.js}"></script>
-<script th:src="@{common/custom_cto.js(v='20260624-free-package2')}"></script>
+<script th:src="@{common/custom_cto.js(v='0caf60a92d77e52c')}"></script>
 
 
 <!-- JS Plugins Init. -->
@@ -579,6 +583,29 @@
 
             // INITIALIZATION OF STEP FORM
             // =======================================================
+            // Validate the complete input, including a pasted password, before moving away.
+            const passwordInput = document.getElementById('password');
+            const passwordError = document.getElementById('passwordError');
+            const checkPasswordInput = (advance) => {
+                const value = passwordInput.value;
+                const skip = !value && (false || !advance);
+                const valid = skip || userPasswordReg(value);
+                passwordInput.classList.toggle('is-invalid', !valid);
+                passwordInput.setAttribute('aria-invalid', String(!valid));
+                const message = valid ? '' : (value.length > 16 ? '密码超过 16 位，请修改后再继续。' : '请检查密码长度和字符。');
+                if (passwordError.textContent !== message) passwordError.textContent = message;
+                return valid;
+            };
+            passwordInput.addEventListener('input', () => checkPasswordInput(false));
+            document.querySelector('.js-step-form').addEventListener('click', (event) => {
+                const next = event.target.closest('[data-hs-step-form-next-options]');
+                if (!next || !next.getAttribute('data-hs-step-form-next-options').includes('#addUserStepBillingAddress')) return;
+                if (!checkPasswordInput(true)) {
+                    event.preventDefault();
+                    event.stopImmediatePropagation();
+                    passwordInput.focus();
+                }
+            }, true);
             new HSStepForm('.js-step-form', {
                 finish: async () => {
                     const fileObj = $('#avatarUploader')[0].files[0];
@@ -593,6 +620,10 @@
                     let flowPrice = $("#flowPrice").val()
                     let role = $("#roleSelect option:checked").val()
                     let autoBalance = $("#autoBalance option:checked").val()
+                    if (!role) {
+                        layerWarn("请选择用户角色")
+                        return 0;
+                    }
                     if (!userName) {
                         layerWarn("请输入用户名")
                         return 0;
@@ -602,12 +633,16 @@
                         return 0;
                     }
                     if (!userPasswordReg(password)) {
-                        layerWarn("密码格式不正确")
+                        layerWarn("密码应为 8 至 16 位字母、数字或常用符号")
+                        return 0;
+                    }
+                    if (role === '2' && !email.trim() && !phone.trim()) {
+                        layerWarn("请填写手机号或邮箱，普通用户需要用它登录")
                         return 0;
                     }
                     if (email) {
                         if (!emailReg(email)) {
-                            layerWarn("邮箱格式不正确")
+                            layerWarn(email.length > 255 ? "邮箱不能超过 255 个字符，请检查完整地址" : "邮箱格式不正确")
                             return 0;
                         }
                     }
@@ -678,10 +713,10 @@
             HSCore.components.HSTomSelect.init('.js-select', {
                 render: {
                     'option': function (data, escape) {
-                        return data.optionTemplate || `<div>${data.text}</div>>`
+                        return data.optionTemplate || `<div>${escape(data.text)}</div>`
                     },
                     'item': function (data, escape) {
-                        return data.optionTemplate || `<div>${data.text}</div>>`
+                        return data.optionTemplate || `<div>${escape(data.text)}</div>`
                     }
                 }
             })

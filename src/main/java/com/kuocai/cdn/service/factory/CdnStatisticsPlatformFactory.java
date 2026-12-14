@@ -12,6 +12,7 @@ public class CdnStatisticsPlatformFactory {
      * @return ICdnPlatformService
      */
     public static ICdnStatisticsPlatformService getCdnPlatform(String route) {
+        if (com.kuocai.cdn.plugin.adapter.ProviderRegistry.isPlugin(route)) return com.kuocai.cdn.plugin.adapter.ProviderRegistry.current().statistics(route);
         CdnStatisticsRoute cdnStatisticsRoute = CdnStatisticsRoute.convert(route);
         // 默认返回
         return cdnStatisticsRoute.getServiceSupplier().get();

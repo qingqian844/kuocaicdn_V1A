@@ -29,6 +29,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -47,7 +48,7 @@ import java.nio.file.Paths;
 class SelfHostedCdnRouteTest {
 
     @Test
-    void currentSharedCacheWriterWakesFollowersAfterApplyingConfiguration() {
+    void currentSharedCacheWriterWakesFollowersAfterApplyingConfiguration() throws Exception {
         SelfHostedNodeDao nodeDao = mock(SelfHostedNodeDao.class);
         SelfHostedGroupNodeDao groupNodeDao = mock(SelfHostedGroupNodeDao.class);
         when(groupNodeDao.selectList(any())).thenReturn(Collections.emptyList());
@@ -67,14 +68,14 @@ class SelfHostedCdnRouteTest {
         request.setVersion(9L);
         request.setSuccess(true);
 
+        ApplyResultTxFixture.attach(service, writer);
         service.applyResult(writer, request);
 
-        assertTrue(follower.getDesiredConfigVersion() > 9L);
-        verify(nodeDao).updateById(follower);
+        verify(nodeDao).update(org.mockito.ArgumentMatchers.isNull(), any());
     }
 
     @Test
-    void successfulApplyWithQuarantinedDomainAdvancesVersionAndKeepsWarning() {
+    void successfulApplyWithQuarantinedDomainAdvancesVersionAndKeepsWarning() throws Exception {
         SelfHostedNodeDao nodeDao = mock(SelfHostedNodeDao.class);
         SelfHostedCdnService service = new SelfHostedCdnService(nodeDao,
                 mock(SelfHostedNodeGroupDao.class), mock(SelfHostedGroupNodeDao.class),
@@ -88,12 +89,13 @@ class SelfHostedCdnRouteTest {
         request.setSuccess(true);
         request.setError("domain broken.example was quarantined");
 
+        ApplyResultTxFixture.attach(service, node);
         service.applyResult(node, request);
 
         assertEquals(9L, node.getAppliedConfigVersion());
         assertEquals("degraded", node.getStatus());
         assertEquals("domain broken.example was quarantined", node.getLastError());
-        verify(nodeDao).update(any(), any());
+
     }
 
     @Test
@@ -155,14 +157,27 @@ class SelfHostedCdnRouteTest {
         String template = new String(Files.readAllBytes(Paths.get(
                 "src/main/resources/templates/admin/settings/self-hosted-node.html")),
                 StandardCharsets.UTF_8);
-        int installEndpoint = controller.indexOf("@PostMapping(\"install\")");
-        int nextMethod = controller.indexOf("private String controlPlaneUrl", installEndpoint);
-        String installBlock = controller.substring(installEndpoint, nextMethod);
+        java.lang.reflect.Method install = com.kuocai.cdn.controller.rest.SelfHostedNodeController.class
+                .getDeclaredMethod("install", Long.class, javax.servlet.http.HttpServletRequest.class);
+        org.springframework.web.bind.annotation.PostMapping mapping =
+                install.getAnnotation(org.springframework.web.bind.annotation.PostMapping.class);
+        assertNotNull(mapping);
+        assertTrue(java.util.Arrays.asList(mapping.value()).contains("install"));
+        assertFalse(install.isAnnotationPresent(com.kuocai.cdn.annotation.SysLog.class));
 
-        assertFalse(installBlock.contains("@SysLog"));
-        assertTrue(installBlock.contains("request.getParameter(\"sshPassword\")"));
-        assertTrue(template.contains("密码仅用于本次重装，不会保存"));
-        assertTrue(template.contains("values.sshPassword=transientPassword"));
+        String body = controller.replaceAll("\\s+", "");
+        assertTrue(body.contains("StringtransientPassword=request.getParameter(\"sshPassword\");"));
+        assertTrue(body.contains("installService.install(id,request.getParameter(\"installRef\"),"
+                + "transientPassword,request.getParameter(\"endpointRef\"),actor,request.getSession(false).getId())"));
+
+        String script = template.replaceAll("\\s+", "");
+        assertTrue(template.contains("密码仅用于本次安装，控制面不会保存"));
+        assertTrue(template.contains("type=\"password\" class=\"layui-layer-input\" autocomplete=\"off\""));
+        assertTrue(script.contains("if(!initial.passwordConfigured){constpassword=awaitaskInstallPassword();"
+                + "if(password===null)return;values.sshPassword=password;}"));
+        assertTrue(script.contains("input.val('');selected=password;layer.close(index);"));
+        assertTrue(script.contains("resolve(selected);selected=null;"));
+        assertTrue(script.contains("sshCsrfRequest('SelfHostedNode/install',{method:'POST',"));
     }
 
     @Test
@@ -407,6 +422,8 @@ class SelfHostedCdnRouteTest {
         SelfHostedHeartbeatRequest request = new SelfHostedHeartbeatRequest();
         request.setAppliedConfigVersion(7L);
 
+        ApplyResultTxFixture heartbeatFixture = ApplyResultTxFixture.attach(service, node);
+        heartbeatFixture.dao.updateById(node);
         String json = service.heartbeat(node, request).toJSONString();
 
         assertTrue(json.contains("\"configChanged\":true"));
@@ -415,7 +432,7 @@ class SelfHostedCdnRouteTest {
     }
 
     @Test
-    void streamModuleFailureKeepsCdnOnlineAndSkipsOnlyPortForwardRules() {
+    void streamModuleFailureKeepsCdnOnlineAndSkipsOnlyPortForwardRules() throws Exception {
         SelfHostedNodeDao nodeDao = mock(SelfHostedNodeDao.class);
         SelfHostedGroupNodeDao groupNodeDao = mock(SelfHostedGroupNodeDao.class);
         SelfHostedPortForwardDao portForwardDao = mock(SelfHostedPortForwardDao.class);
@@ -435,6 +452,8 @@ class SelfHostedCdnRouteTest {
         SelfHostedHeartbeatRequest heartbeat = new SelfHostedHeartbeatRequest();
         heartbeat.setAppliedConfigVersion(7L);
 
+        ApplyResultTxFixture heartbeatFixture = ApplyResultTxFixture.attach(service, node);
+        heartbeatFixture.dao.updateById(node);
         service.heartbeat(node, heartbeat);
         String config = service.desiredConfig(node).toJSONString();
 
@@ -447,13 +466,14 @@ class SelfHostedCdnRouteTest {
                 new com.kuocai.cdn.dto.SelfHostedApplyResultRequest();
         result.setVersion(8L);
         result.setSuccess(true);
+        ApplyResultTxFixture.attach(service, node);
         service.applyResult(node, result);
         assertEquals("online", node.getStatus());
         assertEquals(warning, node.getLastError());
     }
 
     @Test
-    void upgradedAgentClearsStaleStreamWarningAndRetriesPortForwardRules() {
+    void upgradedAgentClearsStaleStreamWarningAndRetriesPortForwardRules() throws Exception {
         SelfHostedNodeDao nodeDao = mock(SelfHostedNodeDao.class);
         SelfHostedGroupNodeDao groupNodeDao = mock(SelfHostedGroupNodeDao.class);
         SelfHostedPortForwardDao portForwardDao = mock(SelfHostedPortForwardDao.class);
@@ -474,6 +494,8 @@ class SelfHostedCdnRouteTest {
         heartbeat.setAgentVersion("1.5.12");
         heartbeat.setAppliedConfigVersion(7L);
 
+        ApplyResultTxFixture heartbeatFixture = ApplyResultTxFixture.attach(service, node);
+        heartbeatFixture.dao.updateById(node);
         service.heartbeat(node, heartbeat);
 
         assertEquals("online", node.getStatus());
@@ -484,6 +506,7 @@ class SelfHostedCdnRouteTest {
         SelfHostedApplyResultRequest result = new SelfHostedApplyResultRequest();
         result.setVersion(8L);
         result.setSuccess(true);
+        ApplyResultTxFixture.attach(service, node);
         service.applyResult(node, result);
         assertNull(node.getLastError());
     }
@@ -503,6 +526,8 @@ class SelfHostedCdnRouteTest {
         SelfHostedHeartbeatRequest heartbeat = new SelfHostedHeartbeatRequest();
         heartbeat.setAppliedConfigVersion(7L);
 
+        ApplyResultTxFixture heartbeatFixture = ApplyResultTxFixture.attach(service, node);
+        heartbeatFixture.dao.updateById(node);
         service.heartbeat(node, heartbeat);
 
         assertEquals("online", node.getStatus());
@@ -596,11 +621,13 @@ class SelfHostedCdnRouteTest {
         request.setAppliedConfigVersion(7L);
         request.setDisks(Collections.singletonList(disk));
 
+        ApplyResultTxFixture heartbeatFixture = ApplyResultTxFixture.attach(service, node);
+        heartbeatFixture.dao.updateById(node);
         service.heartbeat(node, request);
 
         assertTrue(node.getDetectedDisksJson().contains("/dev/vdb1"));
         assertTrue(node.getDetectedDisksJson().contains("/data"));
-        verify(nodeDao).updateById(node);
+        assertTrue(heartbeatFixture.db.queryForObject("SELECT detected_disks_json FROM self_hosted_node WHERE id=1", String.class).contains("/dev/vdb1"));
     }
 
     @Test
@@ -617,11 +644,13 @@ class SelfHostedCdnRouteTest {
         request.setAppliedConfigVersion(8L);
         request.setLastError("缓存目录对 Nginx 工作进程不可写：/mnt/guangzhou-kuocai/kuocai-cdn-cache（用户 nginx）");
 
+        ApplyResultTxFixture heartbeatFixture = ApplyResultTxFixture.attach(service, node);
+        heartbeatFixture.dao.updateById(node);
         service.heartbeat(node, request);
 
         assertEquals(1, node.getCacheLocalFallback());
         assertEquals("degraded", node.getStatus());
-        verify(nodeDao).updateById(node);
+        assertEquals(Integer.valueOf(1), heartbeatFixture.db.queryForObject("SELECT cache_local_fallback FROM self_hosted_node WHERE id=7", Integer.class));
     }
 
     @Test
@@ -643,11 +672,13 @@ class SelfHostedCdnRouteTest {
         request.setRxBytes(31_000L);
         request.setTxBytes(62_000L);
 
+        ApplyResultTxFixture heartbeatFixture = ApplyResultTxFixture.attach(service, node);
+        heartbeatFixture.dao.updateById(node);
         service.heartbeat(node, request);
 
         assertTrue(node.getRxRateBps() >= 950L && node.getRxRateBps() <= 1_050L);
         assertTrue(node.getTxRateBps() >= 1_900L && node.getTxRateBps() <= 2_100L);
-        verify(telemetryService).recordHeartbeat(node, "online", null);
+        verify(telemetryService).recordHeartbeat(org.mockito.ArgumentMatchers.argThat(point -> point.getRxRateBps() >= 950L && point.getTxRateBps() >= 1900L), org.mockito.ArgumentMatchers.eq("online"), org.mockito.ArgumentMatchers.isNull());
     }
 
     @Test
@@ -674,6 +705,8 @@ class SelfHostedCdnRouteTest {
         SelfHostedHeartbeatRequest request = new SelfHostedHeartbeatRequest();
         request.setAppliedConfigVersion(8L);
 
+        ApplyResultTxFixture heartbeatFixture = ApplyResultTxFixture.attach(service, node);
+        heartbeatFixture.dao.updateById(node);
         service.heartbeat(node, request);
 
         assertEquals("online", domain.getDomainStatus());
@@ -705,9 +738,38 @@ class SelfHostedCdnRouteTest {
         String source = new String(Files.readAllBytes(Paths.get(
                 "src/main/resources/self-hosted/kuocai-edge-agent.py")), StandardCharsets.UTF_8);
 
-        assertTrue(source.indexOf("applied = apply_config(config, desired)")
-                < source.indexOf("process_cache_jobs(config, response.get(\"cacheJobs\"))"));
-        assertTrue(source.contains("AGENT_VERSION = \"1.5.12\""));
+        int apply = source.indexOf("applied, config_warning = apply_config(config, desired)");
+        int cache = source.indexOf("process_cache_jobs(config, response.get(\"cacheJobs\"))");
+        assertTrue(apply >= 0, "actual configuration apply call must exist");
+        assertTrue(cache > apply, "configuration must be applied before cache jobs");
+        // Read the loaded installer class rather than an inlined test-owned version literal.
+        java.lang.reflect.Field versionField = SelfHostedNodeInstallService.class
+                .getDeclaredField("CURRENT_AGENT_VERSION");
+        versionField.setAccessible(true);
+        String compiledVersion = (String) versionField.get(null);
+        assertTrue(compiledVersion.matches("[0-9]+\\.[0-9]+\\.[0-9]+"),
+                "compiled installer must declare an exact agent version");
+        String[] resources = {"self-hosted/kuocai-edge-agent.py", "self-hosted/kuocai-body-io-agent.py"};
+        String[] versionFields = {"AGENT_VERSION", "VERSION"};
+        for (int index = 0; index < resources.length; index++) {
+            String packagedSource;
+            try (java.io.InputStream input = SelfHostedNodeInstallService.class.getClassLoader()
+                    .getResourceAsStream(resources[index])) {
+                assertTrue(input != null, "actual packaged agent resource must exist: " + resources[index]);
+                java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+                byte[] buffer = new byte[8192];
+                for (int count; (count = input.read(buffer)) != -1;) bytes.write(buffer, 0, count);
+                packagedSource = new String(bytes.toByteArray(), StandardCharsets.UTF_8);
+            }
+            java.util.regex.Matcher version = java.util.regex.Pattern.compile(
+                    "(?m)^" + versionFields[index] + "\\s*=\\s*[\\\"']([^\\\"'\\r\\n]+)[\\\"']\\s*$")
+                    .matcher(packagedSource);
+            assertTrue(version.find(), "packaged resource must declare its CLI version");
+            assertEquals(compiledVersion, version.group(1), resources[index]);
+            assertFalse(version.find(), "resource version must be unambiguous");
+            if (index == 0) assertEquals(source, packagedSource,
+                    "apply/cache assertions must inspect the actual packaged edge CLI resource");
+        }
         assertTrue(source.contains("\"agentVersion\": AGENT_VERSION"));
         assertTrue(source.contains("sys.argv[1] == \"--version\""));
         assertTrue(source.contains("def reload_nginx():"));

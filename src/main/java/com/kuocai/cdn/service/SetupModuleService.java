@@ -47,6 +47,7 @@ public class SetupModuleService {
 
     public String test(String module, SetupModuleRequest request, Long userId) throws BusinessException {
         requireModule(module);
+        if (request == null || request.getEnabled() == null) throw new BusinessException("请选择启用或跳过模块");
         if (!Boolean.TRUE.equals(request.getEnabled())) {
             return "模块未启用，无需测试";
         }
@@ -80,22 +81,18 @@ public class SetupModuleService {
 
     public void save(String module, SetupModuleRequest request, Long userId) throws BusinessException {
         requireModule(module);
+        if (request == null || request.getEnabled() == null) throw new BusinessException("请选择启用或跳过模块");
         boolean enabled = Boolean.TRUE.equals(request.getEnabled());
-        JSONObject config = request.getConfig() == null ? new JSONObject() : request.getConfig();
-        if (enabled) {
-            validate(module, config);
-            String tested = installationStateService.getState().getModuleTestHashes().get(module);
-            if (!hash(module, request).equals(tested)) {
-                throw new BusinessException("配置已变化，请重新测试连接后再保存");
+        JSONObject config = enabled ? requireConfig(request) : new JSONObject();
+        if (enabled) validate(module, config);
+        String expected = enabled ? hash(module, request) : null;
+        installationStateService.saveModule(userId, module, enabled, expected, () -> {
+            if (enabled) {
+                saveEnabled(module, config, userId);
+            } else {
+                saveDisabled(module, userId);
             }
-            saveEnabled(module, config, userId);
-        } else {
-            saveDisabled(module, userId);
-        }
-        installationStateService.update(state -> {
-            state.getModules().put(module, enabled);
-            state.setCurrentStep(Math.max(state.getCurrentStep(), 7));
-        }, userId);
+        });
     }
 
     private void saveEnabled(String module, JSONObject config, Long userId) throws BusinessException {
@@ -192,7 +189,7 @@ public class SetupModuleService {
             }
             return result.toString();
         } catch (Exception e) {
-            throw new BusinessException("无法校验模块配置：" + e.getMessage());
+            throw new BusinessException("无法校验模块配置，请检查输入格式");
         }
     }
 
@@ -202,7 +199,7 @@ public class SetupModuleService {
             int port = uri.getPort() > 0 ? uri.getPort() : ("http".equalsIgnoreCase(uri.getScheme()) ? 80 : 443);
             testSocket(uri.getHost(), port);
         } catch (IllegalArgumentException e) {
-            throw new BusinessException("服务地址格式错误：" + value);
+            throw new BusinessException("服务地址格式错误");
         }
     }
 
@@ -218,7 +215,7 @@ public class SetupModuleService {
             request.setLimit(1L);
             client.DescribeDomainList(request);
         } catch (Exception e) {
-            throw new BusinessException("DNSPod 凭证验证失败：" + compactMessage(e));
+            throw new BusinessException("DNSPod 凭证验证失败，请检查配置与权限");
         }
     }
 
@@ -227,7 +224,7 @@ public class SetupModuleService {
             EmailConfigVo emailConfig = config.toJavaObject(EmailConfigVo.class);
             emailClient.getJavaMailSender(emailConfig).testConnection();
         } catch (Exception e) {
-            throw new BusinessException("SMTP 登录验证失败：" + compactMessage(e));
+            throw new BusinessException("SMTP 登录验证失败，请检查配置与权限");
         }
     }
 
@@ -238,16 +235,8 @@ public class SetupModuleService {
         try (Socket socket = new Socket()) {
             socket.connect(new InetSocketAddress(host, port), 5000);
         } catch (Exception e) {
-            throw new BusinessException("无法连接 " + host + ":" + port + "：" + e.getMessage());
+            throw new BusinessException("无法连接模块服务，请检查地址、端口和网络");
         }
-    }
-
-    private String compactMessage(Exception exception) {
-        Throwable current = exception;
-        while (current.getCause() != null) {
-            current = current.getCause();
-        }
-        return current.getMessage() == null ? current.getClass().getSimpleName() : current.getMessage();
     }
 
     private String defaultText(String value, String fallback) {

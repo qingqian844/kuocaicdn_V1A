@@ -49,6 +49,32 @@ import java.util.stream.Collectors;
 @Slf4j
 @Service
 public class CdnDomainService extends BaseService<CdnDomain> implements VoData<CdnDomain, CdnDomainVo> {
+    @Override public int deleteById(java.io.Serializable id) {
+        com.kuocai.cdn.plugin.adapter.ProviderRetirement.beforeDelete(id);
+        return SelfHostedBodyIoCleanupService.originalDeletion(java.util.Collections.singletonList(id), () -> super.deleteById(id));
+    }
+    @Override public int deleteByIds(java.util.Collection<? extends java.io.Serializable> ids) {
+        for(java.io.Serializable id:ids)com.kuocai.cdn.plugin.adapter.ProviderRetirement.beforeDelete(id);
+        return SelfHostedBodyIoCleanupService.originalDeletion(ids, () -> super.deleteByIds(ids));
+    }
+
+    /** Internal host-only seam; the coordinator verifies all immutable receipts and references first. */
+    public int finalizeProviderRetirement(Long id) {
+        return cn.hutool.extra.spring.SpringUtil.getBean(NativeRetirementCoordinator.class).finalizeOwned(id, () -> {
+            NativeRetirementCoordinator.requireFinalizing(id);
+            routeBindingService.finalizeProviderRetirementBindings(id);
+            return super.deleteById(id);
+        });
+    }
+
+    /** Only the trusted body source cleanup factory can authorize the original local deletion. */
+    public int finalizeBodyIoRetirement(SelfHostedBodyIoCleanupService.CleanupTicket ticket,Long id) {
+        return cn.hutool.extra.spring.SpringUtil.getBean(NativeRetirementCoordinator.class).finalizeBodyIoOwned(ticket,id, () -> {
+            NativeRetirementCoordinator.requireFinalizing(id);
+            routeBindingService.finalizeProviderRetirementBindings(id);
+            return super.deleteById(id);
+        });
+    }
 
     public static final String USER_DOMAIN_CONFIGURATION_FAILURE =
             "域名配置失败，请检查域名、源站和 DNS 配置；如仍失败请联系管理员。";
@@ -114,7 +140,7 @@ public class CdnDomainService extends BaseService<CdnDomain> implements VoData<C
         if (source.getUserId() != null) {
             row.put("userId", String.valueOf(source.getUserId()));
         }
-        boolean configurationRetryAllowed = CdnRoute.isSelfHosted(source.getRoute())
+        boolean configurationRetryAllowed = (CdnRoute.isSelfHosted(source.getRoute()) || com.kuocai.cdn.plugin.adapter.ProviderRegistry.isPlugin(source.getRoute()))
                 && "configure_failed".equals(source.getDomainStatus());
         row.put("configurationRetryAllowed", configurationRetryAllowed);
         boolean filingBlocked = AliyunIcpComplianceProbe.isBlockedReason(source.getFailureReason());

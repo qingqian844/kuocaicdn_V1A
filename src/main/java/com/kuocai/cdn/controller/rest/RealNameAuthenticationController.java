@@ -87,7 +87,7 @@ public class RealNameAuthenticationController extends BaseController {
             frontPath = ossClient.upload(frontImg);
             backPath = ossClient.upload(backImg);
         } catch (Exception e) {
-            return RespResult.fail(e.getMessage());
+            return RespResult.fail("认证材料上传失败，请稍后重试");
         }
         if (Assert.isEmpty(frontPath) || Assert.isEmpty(backPath)) {
             return RespResult.fail("文件上传失败");

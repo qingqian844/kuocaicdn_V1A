@@ -44,6 +44,10 @@ public class SmsClient {
      */
     public String sendCode(SmsConfigVo smsConfig, SmsTemplateVo smsTemplateConfig, String phone, String verifyCode) throws HTTPException, IOException, BusinessException {
         // 生成随机验证码
+        if (smsTemplateConfig == null || smsTemplateConfig.getNotifyTemplateTitle() == null
+                || smsTemplateConfig.getNotifyTemplateTitle() <= 0) {
+            throw new BusinessException("短信服务尚未配置");
+        }
         if (Assert.isEmpty(verifyCode)) {
             // 生成随机验证码
             verifyCode = RandomUtil.randomNumbers(4);
@@ -51,8 +55,7 @@ public class SmsClient {
         if (sendSms(smsConfig, smsTemplateConfig.getNotifyTemplateTitle(), phone, verifyCode, String.valueOf(smsValidMin))) {
             return verifyCode;
         } else {
-            log.error("验证码发送失败，手机号：{}", phone);
-            throw new BusinessException("验证码发送失败，手机号：{}", phone);
+            throw new BusinessException("验证码发送失败，请稍后再试");
         }
     }
 
@@ -74,14 +77,22 @@ public class SmsClient {
      * @return 是否成功
      */
     public Boolean sendSms(SmsConfigVo smsConfig, Integer templateId, String targetPhone, String... params) throws HTTPException, IOException, BusinessException {
-        SmsSingleSender sender = new SmsSingleSender(smsConfig.getSdkAppId(), smsConfig.getSecretKey());
-        SmsSingleSenderResult result = sender.sendWithParam("86", targetPhone, templateId, ListUtil.toList(params), smsConfig.getSmsSign(), "", "");
-        if (result.result == 0) {
-            log.info("短信发送成功！模板ID：{}，手机号：{}，参数：{}", templateId, targetPhone, params);
-            return true;
-        } else {
-            log.error("短信发送失败，手机号：{}，错误信息：{}", targetPhone, result.errMsg);
-            throw new BusinessException("短信发送失败，手机号：{}，错误信息：{}", targetPhone, result.errMsg);
+        if (smsConfig == null || smsConfig.empty() || smsConfig.getSdkAppId() <= 0
+                || templateId == null || templateId <= 0) {
+            throw new BusinessException("短信服务尚未配置");
         }
+        try {
+            SmsSingleSender sender = new SmsSingleSender(smsConfig.getSdkAppId(), smsConfig.getSecretKey());
+            SmsSingleSenderResult result = sender.sendWithParam("86", targetPhone, templateId,
+                    ListUtil.toList(params), smsConfig.getSmsSign(), "", "");
+            if (result != null && result.result == 0) {
+                log.info("短信服务已接受请求");
+                return true;
+            }
+        } catch (Exception ignored) {
+            // Provider exceptions can contain the request body, receiver and verification code.
+        }
+        log.warn("短信服务未确认发送成功");
+        throw new BusinessException("短信发送失败，请稍后再试");
     }
 }

@@ -67,48 +67,74 @@ async function getAuthCode() {
  * 用户登录
  */
 async function loginUser(callback) {
-    $("#loginBtn").attr({ "disabled": "disabled" })
+    const loginButton = $("#loginBtn");
+    const readme = $("#readme");
+    if (loginButton.attr("data-login-pending") === "true") return;
+    function restoreButton() {
+        if (readme.length && !readme.is(":checked")) loginButton.attr({ "disabled": "disabled" });
+        else loginButton.removeAttr("disabled");
+    }
+    if (readme.length && !readme.is(":checked")) {
+        restoreButton();
+        layerWarn("请阅读并同意《用户协议》");
+        return;
+    }
+    loginButton.attr({ "disabled": "disabled" })
     let userAccount = $('#userAccount').val();
     let userPwd = $('#userPassword').val();
     let remember = $('#remember').is(':checked');
     if (!userAccount) {
         layerWarn("账户不能为空");
-        $('#loginBtn').removeAttr("disabled");
+        restoreButton();
+        return;
+    }
+    if (userAccount.length > 255) {
+        layerWarn("账号不能超过 255 个字符，请检查完整地址");
+        restoreButton();
         return;
     }
     if (userAccount.search("@") !== -1) {
         if (!emailReg(userAccount)) {
             layerWarn("请输入正确的邮箱地址");
-            $('#loginBtn').removeAttr("disabled");
+            restoreButton();
             return;
         }
     } else {
         if (!phoneReg(userAccount)) {
             layerWarn("请输入正确的手机号");
-            $('#loginBtn').removeAttr("disabled");
+            restoreButton();
             return;
         }
     }
     if (!userPasswordReg(userPwd)) {
         layerWarn("密码格式错误！8-16字符，支持字母、数字以及特殊符号");
-        $('#loginBtn').removeAttr("disabled");
+        restoreButton();
         return;
     }
 
-    let data = await sendRequest("POST", "login/loginUser", {
-        userAccount: userAccount,
-        userPwd: userPwd,
-        remember: remember,
-    });
-    if (data['code'] !== 'SUCCESS') {
-        console.log(data);
-        autoLayer(data)
-        $('#loginBtn').removeAttr("disabled");
-    } else {
-        layerSuccess('登录成功，正在跳转...');
-        setTimeout(function() {
-            safeRedirect(callback, 'dashboard')
-        }, 1000);
+    loginButton.attr({ "data-login-pending": "true" });
+    let loginSucceeded = false;
+    try {
+        let data = await sendRequest("POST", "login/loginUser", {
+            userAccount: userAccount,
+            userPwd: userPwd,
+            remember: remember,
+        });
+        if (data['code'] !== 'SUCCESS') {
+            console.log(data);
+            autoLayer(data)
+        } else {
+            layerSuccess('登录成功，正在跳转...');
+            setTimeout(function() {
+                safeRedirect(callback, 'dashboard')
+            }, 1000);
+            loginSucceeded = true;
+        }
+    } finally {
+        if (!loginSucceeded) {
+            loginButton.removeAttr('data-login-pending');
+            restoreButton();
+        }
     }
 }
 
@@ -116,47 +142,34 @@ async function loginUser(callback) {
  * 管理员登录
  */
 async function loginAdmin() {
-    $("#loginBtn").attr({ "disabled": "disabled" })
-    let userAccount = $('#userAccount').val();
-    let userPwd = $('#userPassword').val();
-    let remember = $('#remember').is(':checked');
-    if (!userAccount) {
-        layerWarn("账户不能为空");
-        $('#loginBtn').removeAttr("disabled");
-        return;
-    }
-    if (userAccount.search("@") !== -1) {
-        if (!emailReg(userAccount)) {
-            layerWarn("请输入正确的邮箱地址");
-            $('#loginBtn').removeAttr("disabled");
+    const button = $("#loginBtn");
+    if (button.attr("data-login-pending") === "true") return;
+    const userAccount = $('#userAccount').val().trim();
+    const userPwd = $('#userPassword').val();
+    if (userAccount.length > 255) return layerWarn("账号不能超过 255 个字符，请检查完整地址");
+    if (!userAccount) return layerWarn("账户不能为空");
+    if (!userAccount.includes("@") && !phoneReg(userAccount)) return layerWarn("请输入手机号或邮箱");
+    if (!userPwd) return layerWarn("密码不能为空");
+    button.attr({disabled:"disabled", "data-login-pending":"true"});
+    let accepted = false;
+    try {
+        const data = await sendRequest("POST", "login/loginAdmin", {
+            userAccount, userPwd, remember: $('#remember').is(':checked')
+        });
+        if (data.code !== 'SUCCESS') {
+            autoLayer(data);
             return;
         }
-    } else {
-        if (!phoneReg(userAccount)) {
-            layerWarn("请输入正确的手机号");
-            $('#loginBtn').removeAttr("disabled");
-            return;
-        }
-    }
-    if (!userPasswordReg(userPwd)) {
-        layerWarn("密码格式错误！8-16字符，支持字母、数字以及特殊符号");
-        $('#loginBtn').removeAttr("disabled");
-        return;
-    }
-
-    let data = await sendRequest("POST", "login/loginAdmin", {
-        userAccount: userAccount,
-        userPwd: userPwd,
-        remember: remember,
-    });
-    if (data['code'] !== 'SUCCESS') {
-        autoLayer(data)
-        $('#loginBtn').removeAttr("disabled");
-    } else {
+        $('#userPassword').val('');
         layerSuccess('登录成功，正在跳转...');
         setTimeout(function() {
-            window.location.href = data['data'] || '/dashboard'
+            window.location.href = data.data || '/dashboard';
         }, 1000);
+        accepted = true;
+    } catch (error) {
+        // sendRequest has already displayed the transport error.
+    } finally {
+        if (!accepted) button.removeAttr("data-login-pending").removeAttr("disabled");
     }
 }
 
@@ -209,6 +222,7 @@ async function logout(event) {
  */
 async function sendEmailCode(v) {
     let userEmail = $('#userEmail').val();
+    if (userEmail && userEmail.length > 255) return layerWarn("邮箱不能超过 255 个字符，请检查完整地址");
     if (!emailReg(userEmail)) {
         layerWarn("请输入正确的邮箱地址");
         return;
@@ -237,6 +251,7 @@ async function bindingEmail() {
     let code = c1 + c2 + c3 + c4
 
     let userEmail = $('#userEmail').val();
+    if (userEmail && userEmail.length > 255) return layerWarn("邮箱不能超过 255 个字符，请检查完整地址");
     if (!emailReg(userEmail)) {
         layerWarn("请输入正确的邮箱地址");
         return;

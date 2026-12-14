@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <!--suppress ThymeleafVariablesResolveInspection -->
-<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
 <head>
     <!-- Required Meta Tags Always Come First -->
     <meta charset="utf-8">
@@ -362,9 +362,6 @@
 <script th:src="@{dashboard/assets/vendor/hs-navbar-vertical-aside/dist/hs-navbar-vertical-aside.min.js}"></script>
 <script th:src="@{dashboard/assets/vendor/hs-form-search/dist/hs-form-search.min.js}"></script>
 
-<script th:src="@{dashboard/assets/vendor/chart.js/dist/Chart.min.js}"></script>
-<script th:src="@{dashboard/assets/vendor/chartjs-chart-matrix/dist/chartjs-chart-matrix.min.js}"></script>
-<script th:src="@{dashboard/assets/vendor/chartjs-plugin-datalabels/dist/chartjs-plugin-datalabels.min.js}"></script>
 <script th:src="@{dashboard/assets/vendor/daterangepicker/moment.min.js}"></script>
 <script th:src="@{dashboard/assets/vendor/daterangepicker/daterangepicker.js}"></script>
 <script th:src="@{dashboard/assets/vendor/tom-select/dist/js/tom-select.complete.min.js}"></script>
@@ -375,15 +372,14 @@
 
 <!-- JS Front -->
 <script th:src="@{dashboard/assets/js/theme.min.js}"></script>
-<script th:src="@{dashboard/assets/js/hs.theme-appearance-charts.js}"></script>
 
 
 <script th:src="@{common/layer/layer.js}"></script>
-<script th:src="@{common/util/reg.js}"></script>
+<script th:src="@{common/util/reg.js(v='53d9f98718d4db9d')}"></script>
 <script th:src="@{common/custom.js}"></script>
-<script th:src="@{common/custom_ceo.js(v='20260719-logout-fix')}"></script>
+<script th:src="@{common/custom_ceo.js(v='5d20baa3a39e2b21')}"></script>
 <script th:src="@{common/custom_cmo.js}"></script>
-<script th:src="@{common/custom_cto.js(v='20260624-free-package2')}"></script>
+<script th:src="@{common/custom_cto.js(v='0caf60a92d77e52c')}"></script>
 
 
 <!-- JS Plugins Init. -->
@@ -401,10 +397,6 @@
             // INITIALIZATION OF BOOTSTRAP DROPDOWN
             // =======================================================
             HSBsDropdown.init()
-
-            // INITIALIZATION OF CHARTJS
-            // =======================================================
-            HSCore.components.HSChartJS.init('.js-chart')
 
             // INITIALIZATION OF SELECT
             // =======================================================
@@ -462,7 +454,6 @@
 </script>
 
 <!-- End Style Switcher JS -->
-</body>
-
-</html>
 <div th:replace="common/common-dashboard::#agent"></div>
+</body>
+</html>

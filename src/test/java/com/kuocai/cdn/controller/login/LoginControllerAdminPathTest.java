@@ -35,4 +35,18 @@ class LoginControllerAdminPathTest {
         assertThrows(ResponseStatusException.class,
                 () -> controller.customAdminLogin("another-admin", new HashMap<>()));
     }
+
+    @Test
+    void oversizedAccountIsRejectedBeforeLoginOrCodeLookup() {
+        LoginController controller = new LoginController(null, null, null);
+        com.kuocai.cdn.vo.SysUserVo input = new com.kuocai.cdn.vo.SysUserVo();
+        String text = String.join("", java.util.Collections.nCopies(240, "x")) + "@example.invalid";
+        assertEquals(256, text.length());
+        input.setUserAccount(text);
+        input.setUserPwd(java.util.UUID.randomUUID().toString());
+        String reason = "账号不能超过 255 个字符";
+        assertEquals(reason, controller.loginUser(input, null).getMessage());
+        assertEquals(reason, controller.loginAdmin(input, null).getMessage());
+        assertEquals(reason, controller.resetPassword(text, "1234", input.getUserPwd(), input.getUserPwd()).getMessage());
+    }
 }

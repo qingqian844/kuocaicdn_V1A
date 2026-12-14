@@ -116,4 +116,6 @@ public class DomainStatisticsPageController extends BaseController {
         return "CdnDomainStatistics/queryStatistics";
     }
 
+    @GetMapping("/statistics-top")
+    public String statisticsTop(Long id,Map<String,Object> map){if(id!=null){CdnDomain domain=cdnDomainService.queryById(id);if(!canAccessDomain(domain))return "redirect:/404";}map.put("cdnDomains",isAdmin()?cdnDomainService.getAllCdnDomainVo():cdnDomainService.getMyCdnDomainVo(loginUserId));map.put("selectedId",id);return "admin/domain/statistics-top";}
 }

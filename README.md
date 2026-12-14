@@ -4,7 +4,7 @@ KuocaiCDN Open Source Edition is a Spring Boot based CDN management platform for
 
 括彩 CDN 开源版是一套基于 Spring Boot 的 CDN 管理系统，适合需要自建 CDN 管理平台的企业、服务商和技术团队使用。系统可用于统一管理 CDN 域名、厂商账号、证书、源站配置、缓存规则、流量统计和余额计费。
 
-当前版本：`K2.2.1.0`，详细变更见 [CHANGELOG.md](CHANGELOG.md)。
+**开源版 K3.0.0**　[下载 JAR](https://github.com/qingqian844/kuocaicdn_V1A/releases/download/K3.0.0/KuocaiCDN-K3.0.0.jar) · [SHA-256](https://github.com/qingqian844/kuocaicdn_V1A/releases/download/K3.0.0/SHA256SUMS) · [发布说明](https://github.com/qingqian844/kuocaicdn_V1A/releases/tag/K3.0.0) · [更新日志](CHANGELOG.md) · [部署指南](deploy/README.md)
 
 ## 界面截图 / Screenshots
 
@@ -25,14 +25,12 @@ KuocaiCDN Open Source Edition is a Spring Boot based CDN management platform for
 ---
 官网：[https://www.kuocai.net/](https://www.kuocai.net/) 
 
-## K2.2.1.0 更新重点
+## K3.0.0 更新重点
 
-- 自建 CDN 支持将 OSSFS 挂载目录作为共享缓存盘，并支持节点组缓存去重、指定唯一写入节点和故障持久回退。
-- 接入自建 CDN 真实流量、请求数、命中率、回源量和状态码统计，按 CDN 线路分别记录增量并进行按量计费。
-- 自建 CDN 增加单域名攻击熔断和阿里云中国大陆备案合规自动暂停，避免异常域名拖累同节点其他业务。
-- TCP/UDP 端口转发支持 PROXY Protocol；修复大文件、Range 请求、精确路径缓存、强制 HTTPS 和共享缓存回源环路。
-- 修复无效域名阻断全站统计、用户域名 ID 精度、EdgeOne 域名验证循环响应、图片上传访问及节点重装状态误判。
-- 保持开源边界：不引入商业授权、在线支付、代理分销、流量包、活动奖励、EdgeOne 付费额度或厂商多账号绑定。
+- 自建节点安装前核对 SSH 主机指纹。安装过程中锁定目标和操作凭证，断线后可核查进程、服务与心跳，避免重复提交。
+- 修复并发请求导致的偶发 403，统一后台建号、编辑和首次登录的输入提示，支持带 `+` 的邮箱地址。
+- 修复空站刷新统计和切换线路时的异常。补充用量来源记录、事件通知和站内信的可选接入接口。
+- 开源版仍可独立部署，无需商业授权。使用自建节点 SSH 功能前，请先完成[信任表迁移](deploy/ssh-trust.md)。
 
 ## 中文说明
 
@@ -98,15 +96,16 @@ KuocaiCDN Open Source Edition is a Spring Boot based CDN management platform for
 
 ### 构建方式
 
+以下命令使用 JDK 8 和 Maven 3.9.9。首次执行 `initialize` 会将仓库内的华为云 SDK 安装到本地 Maven 仓库。
+
 ```bash
-mvn -DskipTests package
+mvn initialize
+mvn -DskipTests=false clean package
 ```
 
-构建完成后，jar 文件会生成在：
+构建输出为 `target/KuocaiCDN-K3.0.0.jar`。直接部署时也可以下载本页顶部的 JAR 和 `SHA256SUMS`，放在同一目录后执行 `sha256sum -c SHA256SUMS`（macOS 使用 `shasum -a 256 -c SHA256SUMS`）。
 
-```text
-target/
-```
+已有站点升级前请先备份。安装空库只用于新站点。若需远程管理自建节点，请阅读 [SSH 信任表迁移说明](deploy/ssh-trust.md)。
 
 ### 一键部署（推荐）
 
@@ -135,7 +134,7 @@ deploy/
 ├── caddy/
 ├── env/
 ├── packages/
-│   └── KuocaiCDN-K2.2.1.0.jar
+│   └── KuocaiCDN-K3.0.0.jar
 ├── scripts/
 └── sql/
 ```
@@ -200,7 +199,7 @@ bash /opt/kuocai-cdn/status.sh
 bash /opt/kuocai-cdn/backup.sh
 
 # 更新 JAR
-bash /opt/kuocai-cdn/upgrade.sh /root/KuocaiCDN-new.jar
+bash /opt/kuocai-cdn/upgrade.sh /root/KuocaiCDN-K3.0.0.jar
 
 ```
 
@@ -218,19 +217,10 @@ bash /opt/kuocai-cdn/upgrade.sh /root/KuocaiCDN-new.jar
 
 ### 启动方式
 
-```bash
-java -jar KuocaiCDN.jar
-```
-
-实际部署时通常会通过环境变量、JVM 参数或配置文件传入数据库、Redis、MongoDB、对象存储、短信、微信登录、CDN 厂商密钥等配置。
-
-示例：
+手工启动前，请在运行环境或外部配置文件中设置数据库、缓存等依赖的连接参数。密钥和密码请通过受控配置传入。
 
 ```bash
-java -jar KuocaiCDN.jar \
-  --spring.datasource.url="jdbc:mysql://127.0.0.1:3306/kuocaicdn" \
-  --spring.datasource.username="root" \
-  --spring.datasource.password="password"
+java -jar KuocaiCDN-K3.0.0.jar
 ```
 
 ### 常用配置项
@@ -378,15 +368,16 @@ Recommended environment:
 
 ### Build
 
+Use JDK 8 and Maven 3.9.9. The first command installs the bundled Huawei SDK in the local Maven repository.
+
 ```bash
-mvn -DskipTests package
+mvn initialize
+mvn -DskipTests=false clean package
 ```
 
-The packaged jar will be generated under:
+The build produces `target/KuocaiCDN-K3.0.0.jar`. You can also download the [release JAR and checksum](https://github.com/qingqian844/kuocaicdn_V1A/releases/tag/K3.0.0). Save both files in the same directory and run `sha256sum -c SHA256SUMS` on Linux or `shasum -a 256 -c SHA256SUMS` on macOS.
 
-```text
-target/
-```
+Back up existing sites before upgrading. Use the empty database script only for new installations. Remote SSH operations require a [separate trust schema migration](deploy/ssh-trust.md).
 
 ### One-Click Deployment (Recommended)
 
@@ -431,26 +422,17 @@ rm -f /opt/kuocai-cdn/env/first-login.txt
 ```bash
 bash /opt/kuocai-cdn/status.sh
 bash /opt/kuocai-cdn/backup.sh
-bash /opt/kuocai-cdn/upgrade.sh /root/KuocaiCDN-new.jar
+bash /opt/kuocai-cdn/upgrade.sh /root/KuocaiCDN-K3.0.0.jar
 ```
 
 See [deploy/README.en.md](deploy/README.en.md) for the delivery-package instructions.
 
 ### Run
 
-```bash
-java -jar KuocaiCDN.jar
-```
-
-In production, database, Redis, MongoDB, object storage, SMS, WeChat login, and CDN vendor credentials are usually provided through environment variables, JVM options, or external configuration files.
-
-Example:
+Configure service connections and credentials through your deployment environment or a protected external configuration file before starting the application.
 
 ```bash
-java -jar KuocaiCDN.jar \
-  --spring.datasource.url="jdbc:mysql://127.0.0.1:3306/kuocaicdn" \
-  --spring.datasource.username="root" \
-  --spring.datasource.password="password"
+java -jar KuocaiCDN-K3.0.0.jar
 ```
 
 ### Common Configuration

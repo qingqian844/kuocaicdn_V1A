@@ -2,6 +2,9 @@ package com.kuocai.cdn.component;
 
 import com.alibaba.fastjson.JSONObject;
 import com.kuocai.cdn.config.SystemConfig;
+import com.kuocai.cdn.aspect.AuditArguments;
+import org.springframework.web.method.HandlerMethod;
+import org.springframework.web.servlet.HandlerMapping;
 import com.kuocai.cdn.dto.resp.RespError;
 import com.kuocai.cdn.exception.AuthorityException;
 import com.kuocai.cdn.exception.ServerBusyException;
@@ -21,6 +24,7 @@ import org.springframework.web.servlet.ModelAndView;
 
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
+import java.lang.reflect.UndeclaredThrowableException;
 import java.util.Map;
 
 @Slf4j
@@ -41,6 +45,36 @@ public class GlobalExceptionHandler {
                 && Assert.notEmpty(SystemConfig.websiteBaseConfig.getWebsiteIconImg())) {
             model.put("dashboardIcon", SystemConfig.websiteBaseConfig.getWebsiteIconImg());
         }
+    }
+
+    /** Binding errors can carry entire rejected configuration fields in the exception message. */
+    static boolean privateRequest(HttpServletRequest request) {
+        Object handler = request.getAttribute(HandlerMapping.BEST_MATCHING_HANDLER_ATTRIBUTE);
+        if (handler instanceof HandlerMethod
+                && AuditArguments.requiresRedaction(((HandlerMethod) handler).getMethod())) return true;
+        String uri = request.getRequestURI();
+        String prefix = request.getContextPath();
+        if (uri == null) return true;
+        if (prefix != null && uri.startsWith(prefix)) uri = uri.substring(prefix.length());
+        return uri.startsWith("/SysConfig/") || uri.startsWith("/api/setup/")
+                || uri.startsWith("/SysUser/") || uri.startsWith("/VendorAccount/")
+                || uri.startsWith("/RealNameAuthentication/") || uri.startsWith("/FaceCertifyVerify/")
+                || uri.startsWith("/authentication-real-name") || uri.startsWith("/alipay-authentication");
+    }
+
+    /** A URL can contain path parameters, including verification identifiers. */
+    static String reportUrl(HttpServletRequest request) {
+        if (privateRequest(request)) return "[protected]";
+        return request.getRequestURL() != null ? request.getRequestURL().toString() : "unknown";
+    }
+
+    private static void recordFailure(HttpServletRequest request, Exception error) {
+        if (privateRequest(request)) {
+            log.error("受保护请求处理失败，异常类型[{}]", error.getClass().getName());
+            return;
+        }
+        Sentry.captureException(error);
+        log.error("发生错误：", error);
     }
 
     private static boolean isAjax(HttpServletRequest request) {
@@ -68,43 +102,46 @@ public class GlobalExceptionHandler {
         error.setMessage("页面脚本已过期，请刷新页面后重新提交 (" + (traceId != null ? traceId.toString() : "none") + ")");
         String requestUrl = "unknown";
         try {
-            requestUrl = request.getRequestURL() != null ? request.getRequestURL().toString() : "unknown";
+            requestUrl = reportUrl(request);
         } catch (Exception ex) {
-            log.warn("获取 requestURL 异常", ex);
+            log.warn("请求地址不可用");
         }
         error.setRequestUrl(requestUrl);
         error.setException("");
-        log.error("请求方式不正确：{}", e.getMessage());
+        log.error("请求方式不正确，异常类型[{}]", e.getClass().getName());
         return error;
     }
 
     @ExceptionHandler(value = Exception.class)
     public Object handleException(Exception e, HttpServletRequest request, HttpServletResponse response, Model model) {
         try {
-            if (isAjax(request)) {
+            // An undeclared checked exception from an authorization aspect is wrapped by the proxy.
+            if (e instanceof UndeclaredThrowableException && e.getCause() instanceof AuthorityException) {
+                e = (AuthorityException) e.getCause();
+            }
+            if (isAjax(request) || e instanceof AuthorityException) {
                 RespError error = new RespError();
                 String message;
                 if (e instanceof ServerBusyException) {
                     error.setCode("SERVER_BUSY");
                     message = "服务器繁忙，请稍后再试";
                     response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
-                    log.error("服务器繁忙，错误信息：{}", e.getMessage());
+                    log.error("服务器繁忙，异常类型[{}]", e.getClass().getName());
                 } else if (e instanceof AuthorityException) {
                     error.setCode("NO_AUTHORITY");
                     message = "当前用户无权限访问";
                     response.setStatus(HttpServletResponse.SC_FORBIDDEN);
-                    log.error("操作权限不足，错误信息：{}", e.getMessage());
+                    log.error("操作权限不足，异常类型[{}]", e.getClass().getName());
                 } else if (e instanceof HttpRequestMethodNotSupportedException) {
                     error.setCode("METHOD_NOT_ALLOWED");
                     message = "页面脚本已过期，请刷新页面后重新提交";
                     response.setStatus(HttpServletResponse.SC_METHOD_NOT_ALLOWED);
-                    log.error("请求方式不正确：{}", e.getMessage());
+                    log.error("请求方式不正确，异常类型[{}]", e.getClass().getName());
                 } else {
-                    Sentry.captureException(e);
                     error.setCode("INTERNAL_SERVER_ERROR");
                     message = "请求发生错误，请稍后再试";
                     response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
-                    log.error("发生错误：", e);
+                    recordFailure(request, e);
                 }
                 Object traceId = request.getAttribute(TraceIdUtil.KEY);
                 message += " (" + (traceId != null ? traceId.toString() : "none") + ")";
@@ -112,9 +149,9 @@ public class GlobalExceptionHandler {
 
                 String requestUrl = "unknown";
                 try {
-                    requestUrl = request.getRequestURL() != null ? request.getRequestURL().toString() : "unknown";
+                    requestUrl = reportUrl(request);
                 } catch (Exception ex) {
-                    log.warn("获取 requestURL 异常", ex);
+                    log.warn("请求地址不可用");
                 }
                 error.setRequestUrl(requestUrl);
 
@@ -132,28 +169,26 @@ public class GlobalExceptionHandler {
                     error.setMessage("页面脚本已过期，请刷新页面后重新提交 (" + (traceId != null ? traceId.toString() : "none") + ")");
                     String requestUrl = "unknown";
                     try {
-                        requestUrl = request.getRequestURL() != null ? request.getRequestURL().toString() : "unknown";
+                        requestUrl = reportUrl(request);
                     } catch (Exception ex) {
-                        log.warn("获取 requestURL 异常", ex);
+                        log.warn("请求地址不可用");
                     }
                     error.setRequestUrl(requestUrl);
                     error.setException("");
                     response.setContentType("application/json;charset=utf-8");
                     response.getWriter().write(JSONObject.toJSONString(error));
                     response.flushBuffer();
-                    log.error("请求方式不正确：{}", e.getMessage());
+                    log.error("请求方式不正确，异常类型[{}]", e.getClass().getName());
                     return new ModelAndView();
                 }
-                Sentry.captureException(e);
-                log.error("发生错误：", e);
+                recordFailure(request, e);
                 ModelAndView modelAndView = new ModelAndView();
                 modelAndView.setViewName("error/500");
                 modelAndView.setStatus(HttpStatus.INTERNAL_SERVER_ERROR);
                 return modelAndView;
             }
         } catch (Exception handlerEx) {
-            Sentry.captureException(handlerEx);
-            log.error("全局异常处理器自身抛出异常", handlerEx);
+            log.error("异常处理器失败，异常类型[{}]", handlerEx.getClass().getName());
             response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
             return null;
         }

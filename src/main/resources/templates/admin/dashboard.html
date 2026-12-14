@@ -643,7 +643,15 @@
                 <!-- End Card -->
 
                 <!-- Card -->
-                <div id="dashboardStatisticsCard" class="card mb-3 dashboard-statistics-card" aria-busy="false">
+                <section id="adminTrafficEmpty" class="card mb-3"
+                         th:if="${domainCount == null or domainCount == 0}" aria-labelledby="adminTrafficTitle">
+                    <div class="card-body">
+                        <h4 class="card-title" id="adminTrafficTitle">流量与带宽</h4>
+                        <p class="text-muted mb-0" th:if="${domainCount != null}">暂无加速域名。添加域名并产生流量后，可在这里查看流量和带宽趋势。</p>
+                        <p class="text-muted mb-0" th:if="${domainCount == null}">暂时无法读取域名数量，请稍后重试。</p>
+                    </div>
+                </section>
+                <div id="dashboardStatisticsCard" th:if="${domainCount != null and domainCount > 0}" class="card mb-3 dashboard-statistics-card" aria-busy="false">
                     <!-- Header -->
                     <div class="card-header card-header-content-sm-between">
                         <!-- Nav -->
@@ -1055,6 +1063,7 @@
     <!-- Footer -->
     <div th:replace="common/common-dashboard::#footer(curPage='dashboard')"></div>
     <!-- End Footer -->
+<section data-kuocai-slot="admin.dashboard.widget" aria-label="扩展仪表盘"></section>
 </main>
 <!-- ========== END MAIN CONTENT ========== -->
 
@@ -1149,6 +1158,9 @@
         cb();
 
         // 流量趋势 开始
+        if (!document.getElementById('dashboardStatisticsCard')) {
+            return;
+        }
         var start = moment();
         var end = moment();
         function hideChartPoints(chart) {

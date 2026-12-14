@@ -1,0 +1,109 @@
+{
+  "scope": "actual extracted C serializer and Windows BCrypt SHA, simulated event/process values",
+  "compilerPath": "<MSVC>/bin/cl.exe",
+  "compilerSha256": "e6d57100c82ae0310c18b16abfe52bc0df8fbb272ca6c5fb287d485807cfce91",
+  "compilerArguments": [
+    "<MSVC>/bin/cl.exe",
+    "/nologo",
+    "/W4",
+    "/WX",
+    "/std:c11",
+    "/D_CRT_SECURE_NO_WARNINGS",
+    "<BUILD_DIR>/journal-fixture.c",
+    "/Fo<BUILD_DIR>/journal-fixture.obj",
+    "/Fe<BUILD_DIR>/journal-fixture.exe",
+    "/link",
+    "bcrypt.lib"
+  ],
+  "moduleSha256": "3b551e1d4451830f187a9d699a7eb1498c64eedc2af568ef8c5e453cceba6feb",
+  "protocolSha256": "098646bed44d8f226d24761625e2e431f36e043fae5b736ff6df29ac5987c5bc",
+  "sourceBuildSha": "a8f5e840fc1dd1843d5e6a0c12fb7dbc8f19ffcef90afe31c1e650ad5da87f28",
+  "companionPath": "<BUILD_DIR>/kuocai-body-io-agent.py",
+  "companionSha256": "4a78d3902241a9d9d70579d7de984b1f833540ec391697e1ec88c989513d9f15",
+  "serializerControlAndDelBytes": "MATCHED_INDEPENDENT_PYTHON_JSON",
+  "results": {
+    "main": {
+      "sha256": "69b3aff40c05b0f5c426b605158c68c9b5a33057bfd6c8bf92ec51f1b1bad26e",
+      "closedSha256": "168b09f570d9d836a244c80e736fe2f88bb6743e727db2658b55a03c503d7638",
+      "verifier": {
+        "structuralIntegrity": "VALID",
+        "rows": 13,
+        "workerExitRecord": true,
+        "closedSidecarChecked": true,
+        "incompleteReasons": [],
+        "sourceVerification": "NOT_GRANTED",
+        "livePidExecutableAttestation": "NOT_CHECKED",
+        "independentLinuxIoAcceptance": "NOT_RUN"
+      },
+      "actualCompanion": {
+        "status": "ACCEPTED",
+        "rows": 13
+      }
+    },
+    "child": {
+      "sha256": "871a4329407dfa7703f121b7b7f1e960fdbc6a4269fc076e459ef7303bcd3268",
+      "closedSha256": "8078dc71ca9fe84346a1aa3336bc33dce0e442c840920951c65041818282f8bf",
+      "verifier": {
+        "structuralIntegrity": "VALID",
+        "rows": 15,
+        "workerExitRecord": true,
+        "closedSidecarChecked": true,
+        "incompleteReasons": [],
+        "sourceVerification": "NOT_GRANTED",
+        "livePidExecutableAttestation": "NOT_CHECKED",
+        "independentLinuxIoAcceptance": "NOT_RUN"
+      },
+      "actualCompanion": {
+        "status": "REJECTED",
+        "reason": "body I/O terminal clock tuple missing",
+        "rowsBeforeFailure": 9
+      }
+    },
+    "unknown": {
+      "sha256": "a4f9ee95c6a25837b026be865a3afab4c501b7c60e92acce9f6b18583a845b52",
+      "closedSha256": "013a03208cd6d99c3cc30423398701ddb1259f380740340c5f6b9930d050b871",
+      "verifier": {
+        "structuralIntegrity": "VALID",
+        "rows": 14,
+        "workerExitRecord": true,
+        "closedSidecarChecked": true,
+        "incompleteReasons": [
+          "source-gap:unmatched-relay-peer"
+        ],
+        "sourceVerification": "NOT_GRANTED",
+        "livePidExecutableAttestation": "NOT_CHECKED",
+        "independentLinuxIoAcceptance": "NOT_RUN"
+      },
+      "actualCompanion": {
+        "status": "REJECTED",
+        "reason": "body I/O transport field invalid",
+        "rowsBeforeFailure": 8
+      }
+    },
+    "bad-hash": {
+      "sha256": "ac2dac67f5108e79cb37ea7a685976f137ace4eaeaf3f551bcda2b46da2e3edd",
+      "rejected": {
+        "verifier": "record SHA mismatch",
+        "companion": "body I/O frame hash mismatch"
+      }
+    },
+    "bad-noncanonical-backslash": {
+      "sha256": "d8bccf704045109a9ad87c98bfc5bd705296e9739ee76059a9c601a4f2dfae64",
+      "rejected": {
+        "verifier": "noncanonical raw bytes",
+        "companion": "body I/O noncanonical frame"
+      }
+    },
+    "bad-short-control-escape": {
+      "sha256": "4a8bc3edfaa5dd82073882f28447a9749b405032384ae5c66ee99a0fff23b199",
+      "rejected": {
+        "verifier": "bounded ASCII string required: reason",
+        "companion": "body I/O noncanonical frame"
+      }
+    }
+  },
+  "linuxNginxBuild": "NOT_RUN",
+  "actualIoAcceptance": "NOT_RUN",
+  "sourceVerification": "NOT_GRANTED",
+  "redaction": "Compiler, arguments and companion paths shortened for publication. Original binary and fixture checksums retained."
+}

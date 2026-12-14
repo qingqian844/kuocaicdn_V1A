@@ -1,0 +1,371 @@
+--- a/src/core/ngx_buf.h
++++ b/src/core/ngx_buf.h
+@@ -29,6 +29,9 @@
+     ngx_file_t      *file;
+     ngx_buf_t       *shadow;
+ 
++
++    void            *kc_body_io_scope;
++    unsigned         kc_body_io_skip:1;
+ 
+     /* the buf's content could be changed */
+     unsigned         temporary:1;
+--- a/src/core/ngx_connection.c
++++ b/src/core/ngx_connection.c
+@@ -7,6 +7,7 @@
+ 
+ #include <ngx_config.h>
+ #include <ngx_core.h>
++#include <kc_body_io.h>
+ #include <ngx_event.h>
+ 
+ 
+@@ -1261,6 +1262,8 @@
+         ngx_log_error(NGX_LOG_ALERT, c->log, 0, "connection already closed");
+         return;
+     }
++
++    kc_body_io_connection_close(c);
+ 
+     if (c->read->timer_set) {
+         ngx_del_timer(c->read);
+--- a/src/core/ngx_connection.h
++++ b/src/core/ngx_connection.h
+@@ -123,6 +123,8 @@
+ 
+ struct ngx_connection_s {
+     void               *data;
++    void               *kc_body_io_tls;
++    void               *kc_body_io_origin;
+     ngx_event_t        *read;
+     ngx_event_t        *write;
+ 
+--- a/src/core/ngx_output_chain.c
++++ b/src/core/ngx_output_chain.c
+@@ -7,6 +7,7 @@
+ 
+ #include <ngx_config.h>
+ #include <ngx_core.h>
++#include <kc_body_io.h>
+ #include <ngx_event.h>
+ 
+ 
+@@ -515,6 +516,9 @@
+     size = ngx_buf_size(src);
+     size = ngx_min(size, dst->end - dst->pos);
+ 
++    dst->kc_body_io_scope = src->kc_body_io_scope;
++    dst->kc_body_io_skip = src->kc_body_io_skip;
++
+     sendfile = ctx->sendfile && !ctx->directio;
+ 
+ #if (NGX_SENDFILE_LIMIT)
+--- a/src/event/ngx_event_openssl.c
++++ b/src/event/ngx_event_openssl.c
+@@ -7,6 +7,7 @@
+ 
+ #include <ngx_config.h>
+ #include <ngx_core.h>
++#include <kc_body_io.h>
+ #include <ngx_event.h>
+ 
+ 
+@@ -2169,6 +2170,7 @@
+     for ( ;; ) {
+ 
+         n = SSL_read(c->ssl->connection, buf, size);
++        if (n > 0) kc_body_io_origin_read(c, buf, (size_t) n, "ssl_read");
+ 
+         ngx_log_debug1(NGX_LOG_DEBUG_EVENT, c->log, 0, "SSL_read: %d", n);
+ 
+@@ -2537,6 +2539,7 @@
+                 continue;
+             }
+ 
++            kc_body_io_tls_prepare(c, in, in->buf->last - in->buf->pos);
+             n = ngx_ssl_write(c, in->buf->pos, in->buf->last - in->buf->pos);
+ 
+             if (n == NGX_ERROR) {
+@@ -2619,6 +2622,7 @@
+             ngx_log_debug1(NGX_LOG_DEBUG_EVENT, c->log, 0,
+                            "SSL buf copy: %z", size);
+ 
++            kc_body_io_tls_copy(c, in->buf, size);
+             ngx_memcpy(buf->last, in->buf->pos, size);
+ 
+             buf->last += size;
+@@ -2645,6 +2649,7 @@
+                 cl = in;
+                 file_size = (size_t) ngx_chain_coalesce_file(&cl, limit - send);
+ 
++                kc_body_io_tls_prepare(c, in, file_size);
+                 n = ngx_ssl_sendfile(c, in->buf, file_size);
+ 
+                 if (n == NGX_ERROR) {
+@@ -2725,6 +2730,7 @@
+     ngx_log_debug1(NGX_LOG_DEBUG_EVENT, c->log, 0, "SSL to write: %uz", size);
+ 
+     n = SSL_write(c->ssl->connection, data, size);
++    if (n > 0) kc_body_io_tls_accept(c, (size_t) n, "ssl_write");
+ 
+     ngx_log_debug1(NGX_LOG_DEBUG_EVENT, c->log, 0, "SSL_write: %d", n);
+ 
+@@ -2835,6 +2841,7 @@
+     written = 0;
+ 
+     n = SSL_write_early_data(c->ssl->connection, data, size, &written);
++    if (n > 0 && written > 0) kc_body_io_tls_accept(c, written, "ssl_write");
+ 
+     ngx_log_debug2(NGX_LOG_DEBUG_EVENT, c->log, 0,
+                    "SSL_write_early_data: %d, %uz", n, written);
+@@ -2967,6 +2974,7 @@
+ 
+     n = SSL_sendfile(c->ssl->connection, file->file->fd, file->file_pos,
+                      size, flags);
++    if (n > 0) kc_body_io_tls_accept(c, (size_t) n, "ssl_sendfile");
+ 
+     ngx_log_debug1(NGX_LOG_DEBUG_EVENT, c->log, 0, "SSL_sendfile: %z", n);
+ 
+--- a/src/http/modules/ngx_http_chunked_filter_module.c
++++ b/src/http/modules/ngx_http_chunked_filter_module.c
+@@ -7,6 +7,7 @@
+ 
+ #include <ngx_config.h>
+ #include <ngx_core.h>
++#include <kc_body_io.h>
+ #include <ngx_http.h>
+ 
+ 
+@@ -172,7 +173,9 @@
+             b->end = chunk + sizeof("0000000000000000" CRLF) - 1;
+         }
+ 
+-        b->tag = (ngx_buf_tag_t) &ngx_http_chunked_filter_module;
++        b->kc_body_io_skip = 1;
++    b->kc_body_io_scope = NULL;
++    b->tag = (ngx_buf_tag_t) &ngx_http_chunked_filter_module;
+         b->memory = 0;
+         b->temporary = 1;
+         b->pos = chunk;
+@@ -204,7 +207,9 @@
+ 
+         b = tl->buf;
+ 
+-        b->tag = (ngx_buf_tag_t) &ngx_http_chunked_filter_module;
++        b->kc_body_io_skip = 1;
++    b->kc_body_io_scope = NULL;
++    b->tag = (ngx_buf_tag_t) &ngx_http_chunked_filter_module;
+         b->temporary = 0;
+         b->memory = 1;
+         b->pos = (u_char *) CRLF;
+@@ -268,6 +273,8 @@
+ 
+     b = cl->buf;
+ 
++    b->kc_body_io_skip = 1;
++    b->kc_body_io_scope = NULL;
+     b->tag = (ngx_buf_tag_t) &ngx_http_chunked_filter_module;
+     b->temporary = 0;
+     b->memory = 1;
+--- a/src/http/modules/ngx_http_log_module.c
++++ b/src/http/modules/ngx_http_log_module.c
+@@ -7,6 +7,7 @@
+ 
+ #include <ngx_config.h>
+ #include <ngx_core.h>
++#include <kc_body_io.h>
+ #include <ngx_http.h>
+ 
+ #if (NGX_ZLIB)
+@@ -827,10 +828,16 @@
+ ngx_http_log_msec(ngx_http_request_t *r, u_char *buf, ngx_http_log_op_t *op)
+ {
+     ngx_time_t  *tp;
++    time_t      seconds;
++    ngx_msec_t  millis;
++    u_char     *end;
+ 
+     tp = ngx_timeofday();
+-
+-    return ngx_sprintf(buf, "%T.%03M", tp->sec, tp->msec);
++    seconds = tp->sec;
++    millis = tp->msec;
++    end = ngx_sprintf(buf, "%T.%03M", seconds, millis);
++    kc_body_io_original_log_time(r, seconds, millis);
++    return end;
+ }
+ 
+ 
+--- a/src/http/ngx_http_header_filter_module.c
++++ b/src/http/ngx_http_header_filter_module.c
+@@ -7,6 +7,7 @@
+ 
+ #include <ngx_config.h>
+ #include <ngx_core.h>
++#include <kc_body_io.h>
+ #include <ngx_http.h>
+ #include <nginx.h>
+ 
+@@ -618,6 +619,8 @@
+         b->last_buf = 1;
+     }
+ 
++    b->kc_body_io_skip = 1;
++    b->kc_body_io_scope = NULL;
+     out.buf = b;
+     out.next = NULL;
+ 
+--- a/src/http/ngx_http_request.h
++++ b/src/http/ngx_http_request.h
+@@ -383,6 +383,7 @@
+     ngx_connection_t                 *connection;
+ 
+     void                            **ctx;
++    void                             *kc_body_io_request;
+     void                            **main_conf;
+     void                            **srv_conf;
+     void                            **loc_conf;
+--- a/src/http/ngx_http_upstream.c
++++ b/src/http/ngx_http_upstream.c
+@@ -7,6 +7,7 @@
+ 
+ #include <ngx_config.h>
+ #include <ngx_core.h>
++#include <kc_body_io.h>
+ #include <ngx_http.h>
+ 
+ 
+@@ -1621,6 +1622,7 @@
+     /* rc == NGX_OK || rc == NGX_AGAIN || rc == NGX_DONE */
+ 
+     c = u->peer.connection;
++    kc_body_io_origin_begin(r, c, u->peer.name);
+ 
+     c->requests++;
+ 
+@@ -4383,6 +4385,7 @@
+     ngx_msec_t  timeout;
+     ngx_uint_t  status, state;
+ 
++    kc_body_io_origin_end(u->peer.connection, "upstream-retry");
+     ngx_log_debug1(NGX_LOG_DEBUG_HTTP, r->connection->log, 0,
+                    "http next upstream, %xi", ft_type);
+ 
+@@ -4550,6 +4553,7 @@
+ {
+     ngx_uint_t  flush;
+ 
++    kc_body_io_origin_end(u->peer.connection, "upstream-finalize");
+     ngx_log_debug1(NGX_LOG_DEBUG_HTTP, r->connection->log, 0,
+                    "finalize http upstream request: %i", rc);
+ 
+--- a/src/http/ngx_http_write_filter_module.c
++++ b/src/http/ngx_http_write_filter_module.c
+@@ -7,6 +7,7 @@
+ 
+ #include <ngx_config.h>
+ #include <ngx_core.h>
++#include <kc_body_io.h>
+ #include <ngx_http.h>
+ 
+ 
+@@ -56,6 +57,8 @@
+ 
+     c = r->connection;
+ 
++    kc_body_io_mark(r, in);
++
+     if (c->error) {
+         return NGX_ERROR;
+     }
+--- a/src/http/v2/ngx_http_v2_filter_module.c
++++ b/src/http/v2/ngx_http_v2_filter_module.c
+@@ -8,6 +8,7 @@
+ 
+ #include <ngx_config.h>
+ #include <ngx_core.h>
++#include <kc_body_io.h>
+ #include <ngx_http.h>
+ #include <nginx.h>
+ #include <ngx_http_v2_module.h>
+@@ -1178,6 +1179,8 @@
+ 
+     buf->last = ngx_http_v2_write_sid(buf->last, stream->node->id);
+ 
++    buf->kc_body_io_skip = 1;
++    buf->kc_body_io_scope = NULL;
+     cl->next = first;
+     first = cl;
+ 
+--- a/src/os/unix/ngx_linux_sendfile_chain.c
++++ b/src/os/unix/ngx_linux_sendfile_chain.c
+@@ -7,6 +7,7 @@
+ 
+ #include <ngx_config.h>
+ #include <ngx_core.h>
++#include <kc_body_io.h>
+ #include <ngx_event.h>
+ 
+ 
+@@ -199,6 +200,7 @@
+ 
+         c->sent += sent;
+ 
++        kc_body_io_accept(c, in, sent, header.count == 0 ? "sendfile" : "writev");
+         in = ngx_chain_update_sent(in, sent);
+ 
+         if (n == NGX_AGAIN) {
+--- a/src/os/unix/ngx_readv_chain.c
++++ b/src/os/unix/ngx_readv_chain.c
+@@ -7,6 +7,7 @@
+ 
+ #include <ngx_config.h>
+ #include <ngx_core.h>
++#include <kc_body_io.h>
+ #include <ngx_event.h>
+ 
+ 
+@@ -123,6 +124,7 @@
+ 
+     do {
+         n = readv(c->fd, (struct iovec *) vec.elts, vec.nelts);
++        if (n > 0) kc_body_io_origin_readv(c, vec.elts, vec.nelts, (size_t) n);
+ 
+         if (n == 0) {
+             rev->ready = 0;
+--- a/src/os/unix/ngx_recv.c
++++ b/src/os/unix/ngx_recv.c
+@@ -7,6 +7,7 @@
+ 
+ #include <ngx_config.h>
+ #include <ngx_core.h>
++#include <kc_body_io.h>
+ #include <ngx_event.h>
+ 
+ 
+@@ -69,6 +70,7 @@
+ 
+     do {
+         n = recv(c->fd, buf, size, 0);
++        if (n > 0) kc_body_io_origin_read(c, buf, (size_t) n, "recv");
+ 
+         ngx_log_debug3(NGX_LOG_DEBUG_EVENT, c->log, 0,
+                        "recv: fd:%d %z of %uz", c->fd, n, size);
+--- a/src/os/unix/ngx_writev_chain.c
++++ b/src/os/unix/ngx_writev_chain.c
+@@ -7,6 +7,7 @@
+ 
+ #include <ngx_config.h>
+ #include <ngx_core.h>
++#include <kc_body_io.h>
+ #include <ngx_event.h>
+ 
+ 
+@@ -90,6 +91,7 @@
+ 
+         c->sent += sent;
+ 
++        kc_body_io_accept(c, in, sent, "writev");
+         in = ngx_chain_update_sent(in, sent);
+ 
+         if (send - prev_send != sent) {

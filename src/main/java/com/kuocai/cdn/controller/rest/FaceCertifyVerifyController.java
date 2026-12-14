@@ -33,6 +33,9 @@ public class FaceCertifyVerifyController extends BaseController {
     @RateLimiter
     @PostMapping("/verify")
     public RespResult verify(String realName, String idCardNum, String phone) {
+        if (!faceCertifyVerifyService.isConfigured()) {
+            return RespResult.fail("个人认证服务暂不可用，请联系网站管理员");
+        }
         if (Assert.isEmpty(realName) || !ValidatorUtils.isIDCard(idCardNum) || !ValidatorUtils.isPhone(phone)) {
             return RespResult.fail("实名参数不合法");
         }
@@ -62,7 +65,7 @@ public class FaceCertifyVerifyController extends BaseController {
                 session.setAttribute("loginUser", saveUser);
                 return RespResult.success("实名认证成功");
             }
-            return RespResult.fail(verify.getRemark());
+            return RespResult.fail("认证未通过，请核对资料后重试");
         } catch (BusinessException e) {
             return RespResult.fail(e.getMessage());
         }

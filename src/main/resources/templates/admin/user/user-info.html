@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <!--suppress ThymeleafVariablesResolveInspection -->
-<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
 <head>
     <!-- Required Meta Tags Always Come First -->
     <meta charset="utf-8">
@@ -375,8 +375,8 @@
                                 <label for="userName" class="col-sm-3 col-form-label form-label">用户名</label>
 
                                 <div class="col-sm-9">
-                                    <input type="text" class="form-control" name="email" id="userName"
-                                           placeholder="" aria-label="Email" maxlength="30"
+                                    <input type="text" class="form-control" name="userName" id="userName"
+                                           autocomplete="username" maxlength="30"
                                            th:value="${session.loginUser.userName}">
                                 </div>
                             </div>
@@ -384,11 +384,11 @@
 
                             <!-- Form -->
                             <div class="row mb-4">
-                                <label for="userName" class="col-sm-3 col-form-label form-label">我的网站</label>
+                                <label for="myWebsite" class="col-sm-3 col-form-label form-label">我的网站</label>
 
                                 <div class="col-sm-9">
-                                    <input type="text" class="form-control" name="email" id="myWebsite"
-                                           placeholder="" aria-label="Email" maxlength="30"
+                                    <input type="text" class="form-control" name="myWebsite" id="myWebsite"
+                                           autocomplete="url" maxlength="255"
                                            th:value="${session.loginUser.myWebsite}">
                                 </div>
                             </div>
@@ -504,7 +504,7 @@
                             <!-- End Form -->
 
                             <div class="d-flex justify-content-end">
-                                <button type="submit" class="btn btn-primary" onclick="updateBaseInfo()">保存更改
+                                <button type="button" class="btn btn-primary" id="saveProfile" onclick="updateBaseInfo()">保存更改
                                 </button>
                             </div>
                             <!-- End Form -->
@@ -529,8 +529,7 @@
                                            class="col-sm-3 col-form-label form-label">绑定邮箱</label>
 
                                     <div class="col-sm-5">
-                                        <input type="email" class="form-control" name="newEmail" id="userEmail"
-                                               maxlength="30"
+                                        <input type="email" class="form-control" name="newEmail" id="userEmail" autocomplete="email"
                                                placeholder="输入邮箱地址" th:value="${session.loginUser.email}"
                                                aria-label="">
                                     </div>
@@ -553,7 +552,7 @@
                                            class="col-sm-3 col-form-label form-label">绑定手机号</label>
 
                                     <div class="col-sm-5">
-                                        <input type="text" class="form-control" name="newEmail" id="userPhone"
+                                        <input type="text" class="form-control" name="newPhone" id="userPhone" autocomplete="tel"
                                                maxlength="11"
                                                placeholder="输入手机号" th:value="${session.loginUser.phone}"
                                                aria-label="">
@@ -566,7 +565,7 @@
                                 </div>
                                 <div class="row mb-4">
                                     <div class="col">
-                                        <button id="sendSmsCodeBtn" type="button" class="btn btn-success btn-large" data-bs-toggle="modal">获取验证码</button>
+                                        <button id="sendSmsCodeBtn" type="button" class="btn btn-success btn-large">获取验证码</button>
                                     </div>
                                 </div>
                                 <!-- End Form -->
@@ -1186,11 +1185,11 @@
 <script th:src="@{dashboard/assets/js/theme.min.js}"></script>
 
 <script th:src="@{common/layer/layer.js}"></script>
-<script th:src="@{common/util/reg.js}"></script>
+<script th:src="@{common/util/reg.js(v='53d9f98718d4db9d')}"></script>
 <script th:src="@{common/custom.js}"></script>
-<script th:src="@{common/custom_ceo.js(v='20260719-logout-fix')}"></script>
+<script th:src="@{common/custom_ceo.js(v='5d20baa3a39e2b21')}"></script>
 <script th:src="@{common/custom_cmo.js}"></script>
-<script th:src="@{common/custom_cto.js(v='20260624-free-package2')}"></script>
+<script th:src="@{common/custom_cto.js(v='0caf60a92d77e52c')}"></script>
 <script th:src="@{common/gt4.js}"></script>
 
 <script>
@@ -1312,49 +1311,65 @@
                 this.verify = JSON.stringify({ captcha_id: gta, lot_number: r.lot_number, gen_time: r.gen_time, pass_token: r.pass_token, captcha_output: r.captcha_output })
             }
         }
-        gt({ captchaId: gta }, function (captcha) {
-            // captcha为验证码实例
-            captcha.appendTo("#man-machine-verification1");// 调用appendTo将验证码插入到页的某一个元素中，这个元素用户可以自定义
-
-            function go(e) {
-                const result = captcha.getValidate();
-                if (!result) {
-                    return layerWarn('请完成人机验证！');
+        // General profile edits do not need a challenge. Load it only for the chosen contact field.
+        function contactVerification(button, fieldId, containerId, send) {
+            const field = doc.getElementById(fieldId);
+            const container = doc.getElementById(containerId);
+            if (!button || !field || !container) return;
+            const hint = doc.createElement('div');
+            hint.id = containerId + '-status';
+            hint.setAttribute('role', 'status');
+            container.parentElement.insertBefore(hint, container);
+            button.setAttribute('aria-describedby', hint.id);
+            let active = null, waiting = false, attempt = 0;
+            function start() {
+                if (active || waiting) return;
+                waiting = true;
+                const sequence = ++attempt;
+                hint.className = 'small text-muted';
+                hint.textContent = '正在加载人机验证…';
+                container.setAttribute('aria-busy', 'true');
+                const timer = window.setTimeout(fail, 15000);
+                function fail() {
+                    if (attempt !== sequence) return;
+                    ++attempt;
+                    window.clearTimeout(timer);
+                    waiting = false;
+                    active = null;
+                    container.textContent = '';
+                    container.removeAttribute('aria-busy');
+                    hint.className = 'small text-danger';
+                    hint.textContent = '人机验证暂时无法加载，请检查网络后再点“获取验证码”。';
                 }
-                sendEmailCode(new D(captcha, e));
-                captcha.reset();
+                try {
+                    if (typeof gt !== 'function') return fail();
+                    gt({captchaId: gta, https: true, onError: fail}, function (captcha) {
+                        if (sequence !== attempt || !waiting) return;
+                        try {
+                            captcha.appendTo('#' + containerId);
+                            window.clearTimeout(timer);
+                            active = captcha;
+                            waiting = false;
+                            container.removeAttribute('aria-busy');
+                            hint.textContent = '请先完成人机验证，再点“获取验证码”。';
+                        } catch (error) { fail(); }
+                    });
+                } catch (error) { fail(); }
             }
-            btn1.addEventListener('click', go, false);
-        });
-
-        gt({ captchaId: gta }, function (captcha) {
-            // captcha为验证码实例
-            captcha.appendTo("#man-machine-verification2");// 调用appendTo将验证码插入到页的某一个元素中，这个元素用户可以自定义
-            function go(e) {
-                const result = captcha.getValidate();
-                if (!result) {
-                    return layerWarn('请完成人机验证！');
-                }
-                sendSmsCode('userPhone', new D(captcha, e));
-                captcha.reset();
-            }
-            btn2.addEventListener('click', go, false);
-        });
-        if (forceBtn) {
-            gt({ captchaId: gta }, function (captcha) {
-                captcha.appendTo("#force-man-machine-verification");
-                function go(e) {
-                    const result = captcha.getValidate();
-                    if (!result) {
-                        return layerWarn('请完成人机验证！');
-                    }
-                    forceSendSmsCode('forceUserPhone', new D(captcha, e));
-                    captcha.reset();
-                }
-                forceBtn.addEventListener('click', go, false);
+            field.addEventListener('input', start);
+            button.addEventListener('click', function (event) {
+                if (!event.isTrusted) return;
+                if (!active) return start();
+                if (!active.getValidate()) return layerWarn('请先完成人机验证');
+                send(new D(active, event));
+                active.reset();
             });
         }
-    })(window, initGeetest4, document)
+        contactVerification(btn1, 'userEmail', 'man-machine-verification1', sendEmailCode);
+        contactVerification(btn2, 'userPhone', 'man-machine-verification2', value => sendSmsCode('userPhone', value));
+        contactVerification(forceBtn, 'forceUserPhone', 'force-man-machine-verification',
+            value => forceSendSmsCode('forceUserPhone', value));
+    })(window, window.initGeetest4, document)
 </script>
 
 <!-- Style Switcher JS -->

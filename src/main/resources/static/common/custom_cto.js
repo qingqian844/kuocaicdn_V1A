@@ -49,6 +49,7 @@ async function sendSmsCodeTemplate(o, buttonId) {
  */
 async function sendEmailCodeTemplate(id, buttonId, v) {
     let emailString = $('#' + id).val();
+    if (emailString && emailString.length > 255) return layerWarn("邮箱不能超过 255 个字符，请检查完整地址");
     if (!emailReg(emailString)) {
         layerWarn("请输入正确的电子邮箱");
         return;
@@ -1496,8 +1497,8 @@ if (typeof window !== "undefined" && document.getElementById("edgeOneSecurityPol
  */
 async function registerUser(flag) {
     let recommend = getQueryString("code")
-    let readme = $("#readme").is(":checked")
-    if (!readme) {
+    const readme = $("#readme");
+    if (readme.length && !readme.is(":checked")) {
         layerWarn("请勾选《服务用户协议》")
         return 0;
     }
@@ -1534,8 +1535,8 @@ async function registerUser(flag) {
  */
 async function registerUserByEmail(flag) {
     let recommend = getQueryString("code")
-    let readme = $("#readme").is(":checked")
-    if (!readme) {
+    const readme = $("#readme");
+    if (readme.length && !readme.is(":checked")) {
         layerWarn("请勾选《服务用户协议》")
         return 0;
     }
@@ -1543,10 +1544,13 @@ async function registerUserByEmail(flag) {
     let emailCode = $("#emailCode").val()
     let userAccount = $("#userAccount").val()
     let userPassword = $("#userPassword1").val()
-    console.log(emailCode, emailString, userAccount, userPassword)
     if (!emailString || !emailCode || !userAccount || !userPassword) {
         console.log(111)
         layerWarn("请检验参数是否输入完整")
+        return;
+    }
+    if (!emailReg(emailString)) {
+        layerWarn(emailString.length > 255 ? "邮箱不能超过 255 个字符，请检查完整地址" : "请输入正确的电子邮箱");
         return;
     }
     if (!userPasswordReg(userPassword)) {

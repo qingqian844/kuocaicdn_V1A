@@ -76,10 +76,8 @@ public class SelfHostedDomainStatisticsServiceImpl implements ICdnStatisticsPlat
 
     @Override
     public Object queryTopUri(String domainName, DateTime start, DateTime end) {
-        JSONObject result = new JSONObject();
-        result.put("fluxResult", Collections.emptyList());
-        result.put("reqNumResult", Collections.emptyList());
-        return result;
+        if(start==null||end==null)throw new IllegalArgumentException("URI statistics window required");
+        return cn.hutool.extra.spring.SpringUtil.getBean(com.kuocai.cdn.service.SelfHostedUriStatisticsStorageService.class).top(domainName,start.getTime(),end.getTime());
     }
 
     private Series loadSeries(String domainName, DateTime start, DateTime end) {

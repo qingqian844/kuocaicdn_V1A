@@ -1,7 +1,7 @@
 package com.kuocai.cdn.component;
 
 import com.kuocai.cdn.api.aliyun.cdn.AliyunCdnClientFactory;
-import com.kuocai.cdn.api.baidu.cdn.properties.BaiduCdn;
+import com.kuocai.cdn.api.baidu.cdn.BaiduCdnClientFactory;
 import com.kuocai.cdn.api.baishan.cdn.properties.BsCdn;
 import com.kuocai.cdn.api.cdnetworks.cdn.properties.CdnetworksCdn;
 import com.kuocai.cdn.api.huawei.cdn.properties.HuaWeiCdn;
@@ -108,17 +108,18 @@ public class PreloadComponent {
 
     public void loadCdnApiConfig() {
         log.info("========== 加载CDN配置 ==========");
-        SystemConfig.huaWeiCloudApiConfig = sysConfigService.getConfigContentVo(HuaWeiCloudApiConfigVo.class, ConfigBizTypeConstants.HUAWEI_CLOUD_API_CONFIG);
-        HuaWeiCdn.ACCESS_KEY = SystemConfig.huaWeiCloudApiConfig.getHuaWeiCloudAk();
-        HuaWeiCdn.SECRET_ACCESS_KEY = SystemConfig.huaWeiCloudApiConfig.getHuaWeiCloudSk();
-        SystemConfig.volcanicCloudApiConfig = sysConfigService.getConfigContentVo(VolcanicCloudApiConfigVo.class, ConfigBizTypeConstants.VOLCANIC_CLOUD_API_CONFIG);
-        VolcengineCdn.Project = VolcengineCdn.normalizeProject(SystemConfig.volcanicCloudApiConfig.getVolcanicCloudProjectName());
-        VolcengineCdn.AK = SystemConfig.volcanicCloudApiConfig.getVolcanicCloudAk();
-        VolcengineCdn.SK = SystemConfig.volcanicCloudApiConfig.getVolcanicCloudSk();
+        HuaWeiCloudApiConfigVo huawei = sysConfigService.getConfigContentVo(HuaWeiCloudApiConfigVo.class, ConfigBizTypeConstants.HUAWEI_CLOUD_API_CONFIG);
+        SystemConfig.huaWeiCloudApiConfig = huawei;
+        HuaWeiCdn.ACCESS_KEY = huawei == null ? "" : huawei.getHuaWeiCloudAk();
+        HuaWeiCdn.SECRET_ACCESS_KEY = huawei == null ? "" : huawei.getHuaWeiCloudSk();
+        VolcanicCloudApiConfigVo volcanic = sysConfigService.getConfigContentVo(VolcanicCloudApiConfigVo.class, ConfigBizTypeConstants.VOLCANIC_CLOUD_API_CONFIG);
+        SystemConfig.volcanicCloudApiConfig = volcanic;
+        VolcengineCdn.Project = VolcengineCdn.normalizeProject(volcanic == null ? null : volcanic.getVolcanicCloudProjectName());
+        VolcengineCdn.AK = volcanic == null ? "" : volcanic.getVolcanicCloudAk();
+        VolcengineCdn.SK = volcanic == null ? "" : volcanic.getVolcanicCloudSk();
         SystemConfig.whiteMountainCloudApiConfigVo = sysConfigService.getConfigContentVo(WhiteMountainCloudApiConfigVo.class, ConfigBizTypeConstants.WHITE_MOUNTAIN_CLOUD_API_CONFIG);
         if (!Assert.isEmpty(SystemConfig.whiteMountainCloudApiConfigVo)) {
             BsCdn.API = SystemConfig.whiteMountainCloudApiConfigVo.getWhiteMountainCloudBaseApi();
-            BsCdn.TOKEN = SystemConfig.whiteMountainCloudApiConfigVo.getWhiteMountainCloudToken();
         }
         SystemConfig.tencentCloudApiConfigVo = sysConfigService.getConfigContentVo(TencentCloudApiConfigVo.class, ConfigBizTypeConstants.TENCENT_CLOUD_API_CONFIG);
         if (!Assert.isEmpty(SystemConfig.tencentCloudApiConfigVo)) {
@@ -132,22 +133,18 @@ public class PreloadComponent {
             CdnetworksCdn.SecretKey = SystemConfig.cdnetworksApiConfigVo.getCdnetworksSecretKey();
         }
         SystemConfig.aliyunCdnConfig = sysConfigService.getConfigContentVo(AliyunCdnConfigVo.class, ConfigBizTypeConstants.ALIYUN_CDN_CONFIG);
-        if (!Assert.isEmpty(SystemConfig.aliyunCdnConfig)) {
-            AliyunCdnClientFactory.applyConfiguration(
-                    SystemConfig.aliyunCdnConfig.getAccessKeyId(),
-                    SystemConfig.aliyunCdnConfig.getAccessKeySecret()
-            );
-        }
+        AliyunCdnClientFactory.applyConfiguration(
+                SystemConfig.aliyunCdnConfig == null ? null : SystemConfig.aliyunCdnConfig.getAccessKeyId(),
+                SystemConfig.aliyunCdnConfig == null ? null : SystemConfig.aliyunCdnConfig.getAccessKeySecret());
         SystemConfig.wangsuCdnConfig = sysConfigService.getConfigContentVo(WangsuCdnConfigVo.class, ConfigBizTypeConstants.WANGSU_CDN_CONFIG);
         if (!Assert.isEmpty(SystemConfig.wangsuCdnConfig)) {
             WangsuCdn.AccessKey = SystemConfig.wangsuCdnConfig.getAccessKey();
             WangsuCdn.SecretKey = SystemConfig.wangsuCdnConfig.getSecretKey();
         }
         SystemConfig.baiduCdnConfig = sysConfigService.getConfigContentVo(BaiduCdnConfigVo.class, ConfigBizTypeConstants.BAIDU_CDN_CONFIG);
-        if (!Assert.isEmpty(SystemConfig.baiduCdnConfig)) {
-            BaiduCdn.AccessKeyId = SystemConfig.baiduCdnConfig.getAccessKeyId();
-            BaiduCdn.SecretAccessKy = SystemConfig.baiduCdnConfig.getSecretAccessKey();
-        }
+        BaiduCdnClientFactory.applyConfiguration(
+                SystemConfig.baiduCdnConfig == null ? null : SystemConfig.baiduCdnConfig.getAccessKeyId(),
+                SystemConfig.baiduCdnConfig == null ? null : SystemConfig.baiduCdnConfig.getSecretAccessKey());
         SystemConfig.kingsoftCdnConfig = sysConfigService.getConfigContentVo(KingsoftCdnConfigVo.class, ConfigBizTypeConstants.KINGSOFT_CDN_CONFIG);
         if (!Assert.isEmpty(SystemConfig.kingsoftCdnConfig)) {
             KingsoftCdn.applyConfiguration(
@@ -167,14 +164,19 @@ public class PreloadComponent {
      */
     public void loadEmailConfig() {
         log.info("========== 加载邮箱配置 ==========");
-        SystemConfig.emailTemplateConfig = sysConfigService.getConfigContentVo(EmailTemplateVo.class, ConfigBizTypeConstants.EMAIL_TEMPLATE_CONFIG);
-        SystemConfig.emailConfig = sysConfigService.getConfigContentVo(EmailConfigVo.class, ConfigBizTypeConstants.EMAIL_CONFIG);
-        EmailClient.fromEmail = SystemConfig.emailConfig.getSenderMailbox();
-        EmailClient.fromTitle = SystemConfig.emailConfig.getSenderTitle();
-        EmailClient.userName = SystemConfig.emailConfig.getSenderMailbox();
-        EmailClient.password = SystemConfig.emailConfig.getAuthorizationPassword();
-        EmailClient.host = SystemConfig.emailConfig.getSmtpServer();
-        EmailClient.port = SystemConfig.emailConfig.getServerPort();
+        EmailTemplateVo template = sysConfigService.getConfigContentVo(EmailTemplateVo.class, ConfigBizTypeConstants.EMAIL_TEMPLATE_CONFIG);
+        EmailConfigVo config = sysConfigService.getConfigContentVo(EmailConfigVo.class, ConfigBizTypeConstants.EMAIL_CONFIG);
+        // Optional delivery settings may be absent on a fresh or partially migrated installation.
+        // Clear the previous values on reload. Sending still requires a complete configuration.
+        if (config == null) config = new EmailConfigVo();
+        SystemConfig.emailTemplateConfig = template == null ? new EmailTemplateVo() : template;
+        SystemConfig.emailConfig = config;
+        EmailClient.fromEmail = config.getSenderMailbox();
+        EmailClient.fromTitle = config.getSenderTitle();
+        EmailClient.userName = config.getSenderMailbox();
+        EmailClient.password = config.getAuthorizationPassword();
+        EmailClient.host = config.getSmtpServer();
+        EmailClient.port = config.getServerPort();
     }
 
     /**
@@ -182,10 +184,15 @@ public class PreloadComponent {
      */
     public void loadSmsConfig() {
         log.info("========== 加载短信配置 ==========");
-        SystemConfig.smsTemplateConfig = sysConfigService.getConfigContentVo(SmsTemplateVo.class, ConfigBizTypeConstants.SMS_TEMPLATE_CONFIG);
-        SystemConfig.smsConfig = sysConfigService.getConfigContentVo(SmsConfigVo.class, ConfigBizTypeConstants.SMS_CONFIG);
-        SmsClient.smsAppId = SystemConfig.smsConfig.getSdkAppId();
-        SmsClient.smsAppKey = SystemConfig.smsConfig.getSecretKey();
-        SmsClient.smsSign = SystemConfig.smsConfig.getSmsSign();
+        SmsTemplateVo template = sysConfigService.getConfigContentVo(SmsTemplateVo.class, ConfigBizTypeConstants.SMS_TEMPLATE_CONFIG);
+        SmsConfigVo config = sysConfigService.getConfigContentVo(SmsConfigVo.class, ConfigBizTypeConstants.SMS_CONFIG);
+        // Optional delivery settings may be absent on a fresh or partially migrated installation.
+        // Clear the previous values on reload. Sending still requires a complete configuration.
+        if (config == null) config = new SmsConfigVo();
+        SystemConfig.smsTemplateConfig = template == null ? new SmsTemplateVo() : template;
+        SystemConfig.smsConfig = config;
+        SmsClient.smsAppId = config.getSdkAppId();
+        SmsClient.smsAppKey = config.getSecretKey();
+        SmsClient.smsSign = config.getSmsSign();
     }
 }

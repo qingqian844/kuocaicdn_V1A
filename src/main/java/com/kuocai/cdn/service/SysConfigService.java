@@ -13,12 +13,17 @@ import com.kuocai.cdn.util.Assert;
 import com.kuocai.cdn.util.ConfigureRsaUtils;
 import com.kuocai.cdn.vo.*;
 import com.kuocai.cdn.api.aliyun.cdn.AliyunCdnClientFactory;
+import com.kuocai.cdn.api.baidu.cdn.BaiduCdnClientFactory;
 import com.kuocai.cdn.api.kingsoft.cdn.properties.KingsoftCdn;
 import com.kuocai.cdn.api.volcengine.cdn.properties.VolcengineCdn;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import javax.annotation.Resource;
+import org.apache.ibatis.session.SqlSessionFactory;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import java.util.List;
 
 
@@ -34,6 +39,9 @@ public class SysConfigService extends BaseService<SysConfig> {
 
     @Resource
     protected SysConfigDao dao;
+    @Resource
+    private SqlSessionFactory sqlSessionFactory;
+    private final Object refreshLock = new Object();
 
     /**
      * 获取配置实体的Vo对象
@@ -49,7 +57,7 @@ public class SysConfigService extends BaseService<SysConfig> {
             try {
                 return JSON.parseObject(sysConfig.getConfigContent(), beanClass);
             } catch (RuntimeException jsonException) {
-                log.warn("Failed to parse system config [{}] as encrypted or plain JSON", bizType, jsonException);
+                log.warn("系统配置[{}]无法解析", bizType);
                 throw e;
             }
         }
@@ -79,49 +87,59 @@ public class SysConfigService extends BaseService<SysConfig> {
      * @author bo
      * @date 2023/3/27 11:30
      */
+    @Transactional(rollbackFor = Exception.class)
     public Boolean saveConfig(Object object, String bizType, Long userId) {
-        String encryptConfigStr = ConfigureRsaUtils.encryptConfigStr(object);
-        SysConfig sysConfig = new SysConfig();
-        List<SysConfig> sysConfigList = queryByWrapper(new QueryWrapper<SysConfig>().eq("biz_type", bizType));
-        // 判断是否为新增
-        if (sysConfigList.size() > 0) {
-            sysConfig = sysConfigList.get(0);
-        } else {
-            sysConfig.setCreateBy(userId);
+        return store(ConfigureRsaUtils.encryptConfigStr(object), bizType, userId);
+    }
+
+    /** For non-secret large configurations only. */
+    @Transactional(rollbackFor = Exception.class)
+    public Boolean savePlainConfig(Object object, String bizType, Long userId) {
+        return store(JSON.toJSONString(object), bizType, userId);
+    }
+
+    private Boolean store(String content, String bizType, Long userId) {
+        if (content == null || Assert.isEmpty(bizType) || !TransactionSynchronizationManager.isActualTransactionActive()
+                || !TransactionSynchronizationManager.isSynchronizationActive()
+                || TransactionSynchronizationManager.isCurrentTransactionReadOnly()
+                || !TransactionSynchronizationManager.hasResource(
+                        sqlSessionFactory.getConfiguration().getEnvironment().getDataSource())) {
+            throw new IllegalStateException("配置写入缺少有效事务");
         }
-        sysConfig.setUpdateBy(userId);
-        sysConfig.setBizType(bizType);
-        sysConfig.setConfigContent(encryptConfigStr);
-        save(sysConfig);
-        // 更新缓存配置
-        updateCacheConfig(bizType);
-        log.info("更新系统配置[{}]，当前登录用户[{}]，更新内容：[{}]", bizType, userId, object);
+        List<SysConfig> rows = queryByWrapper(new QueryWrapper<SysConfig>().eq("biz_type", bizType).last("FOR UPDATE"));
+        if (rows.size() > 1) throw new IllegalStateException("配置记录不唯一");
+        SysConfig item = rows.isEmpty() ? new SysConfig() : rows.get(0);
+        if (rows.isEmpty()) item.setCreateBy(userId);
+        item.setUpdateBy(userId);
+        item.setBizType(bizType);
+        item.setConfigContent(content);
+        SysConfig persisted = save(item);
+        if (persisted == null || persisted.getId() == null || !bizType.equals(persisted.getBizType())
+                || !content.equals(persisted.getConfigContent())) {
+            throw new IllegalStateException("配置写入未确认");
+        }
+        // Re-read after a successful outer commit. Never publish a value from a rolled-back wizard step.
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override public void afterCommit() {
+                synchronized (refreshLock) {
+                    try {
+                        updateCacheConfig(bizType);
+                    } catch (RuntimeException failure) {
+                        log.error("系统配置[{}]已保存，缓存未刷新", bizType);
+                        throw new RefreshFailedException();
+                    }
+                    log.info("已保存系统配置[{}]，操作用户[{}]", bizType, userId);
+                }
+            }
+        });
         return true;
     }
 
-    /**
-     * 更新缓存配置
-     *
-     * @param bizType
-     */
-    /**
-     * Save plain JSON config content. Use this only for non-secret large configs.
-     */
-    public Boolean savePlainConfig(Object object, String bizType, Long userId) {
-        SysConfig sysConfig = new SysConfig();
-        List<SysConfig> sysConfigList = queryByWrapper(new QueryWrapper<SysConfig>().eq("biz_type", bizType));
-        if (sysConfigList.size() > 0) {
-            sysConfig = sysConfigList.get(0);
-        } else {
-            sysConfig.setCreateBy(userId);
+    public static final class RefreshFailedException extends IllegalStateException {
+        private static final long serialVersionUID = 1L;
+        public RefreshFailedException() {
+            super("配置已保存，但缓存刷新失败，请检查服务后重新读取配置");
         }
-        sysConfig.setUpdateBy(userId);
-        sysConfig.setBizType(bizType);
-        sysConfig.setConfigContent(JSON.toJSONString(object));
-        save(sysConfig);
-        updateCacheConfig(bizType);
-        log.info("Update plain system config [{}], login user [{}]", bizType, userId);
-        return true;
     }
 
     private void updateCacheConfig(String bizType) {
@@ -195,12 +213,15 @@ public class SysConfigService extends BaseService<SysConfig> {
                 break;
             case ConfigBizTypeConstants.ALIYUN_CDN_CONFIG:
                 SystemConfig.aliyunCdnConfig = getConfigContentVo(AliyunCdnConfigVo.class, ConfigBizTypeConstants.ALIYUN_CDN_CONFIG);
-                if (!Assert.isEmpty(SystemConfig.aliyunCdnConfig)) {
-                    AliyunCdnClientFactory.applyConfiguration(
-                            SystemConfig.aliyunCdnConfig.getAccessKeyId(),
-                            SystemConfig.aliyunCdnConfig.getAccessKeySecret()
-                    );
-                }
+                AliyunCdnClientFactory.applyConfiguration(
+                        SystemConfig.aliyunCdnConfig == null ? null : SystemConfig.aliyunCdnConfig.getAccessKeyId(),
+                        SystemConfig.aliyunCdnConfig == null ? null : SystemConfig.aliyunCdnConfig.getAccessKeySecret());
+                break;
+            case ConfigBizTypeConstants.BAIDU_CDN_CONFIG:
+                SystemConfig.baiduCdnConfig = getConfigContentVo(BaiduCdnConfigVo.class, ConfigBizTypeConstants.BAIDU_CDN_CONFIG);
+                BaiduCdnClientFactory.applyConfiguration(
+                        SystemConfig.baiduCdnConfig == null ? null : SystemConfig.baiduCdnConfig.getAccessKeyId(),
+                        SystemConfig.baiduCdnConfig == null ? null : SystemConfig.baiduCdnConfig.getSecretAccessKey());
                 break;
         }
     }

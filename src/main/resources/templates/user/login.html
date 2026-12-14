@@ -176,7 +176,7 @@
     </script>
 </head>
 
-<body class="d-flex align-items-center min-h-100">
+<body class="d-flex align-items-center min-h-100" th:with="hasWebsiteAgreement=${websiteAgreementConfig != null and !#strings.isEmpty(websiteAgreementConfig.agreementInfo)}">
 
 <script th:src="@{dashboard/assets/js/hs.theme-appearance.js}"></script>
 
@@ -277,8 +277,8 @@
                     <!-- Form -->
                     <div class="mb-4">
                         <label class="form-label" for="userAccount">账户</label>
-                        <input type="email" class="form-control form-control-lg" name="email" maxlength="30"
-                               id="userAccount" tabindex="1" placeholder="请输入手机号/邮箱"
+                        <input type="text" inputmode="email" class="form-control form-control-lg" name="email"
+                               id="userAccount" autocomplete="username" tabindex="1" placeholder="请输入手机号/邮箱"
                                aria-label="email@address.com" required>
                     </div>
                     <!-- End Form -->
@@ -302,12 +302,16 @@
                            "showClass": "bi-eye",
                            "classChangeTarget": "#changePassIcon"
                          }'>
+                            <button type="button" id="changePassTarget" class="input-group-text"
+                                    aria-label="显示密码" aria-controls="userPassword" aria-pressed="false">
+                                <i id="changePassIcon" class="bi-eye-slash" aria-hidden="true"></i>
+                            </button>
                         </div>
                     </div>
                     <!-- End Form -->
 
                     <!-- Form Check -->
-                    <div class="form-check mb-4">
+                    <div class="form-check mb-4" th:if="${hasWebsiteAgreement}">
                         <input class="form-check-input" type="checkbox" value="" id="readme">
                         <label class="form-check-label" for="readme">
                             我已阅读并同意 <a href="#" data-bs-toggle="modal" data-bs-target="#exampleModalScrollable">《用户协议》</a>
@@ -327,7 +331,7 @@
 
                     <div class="d-grid">
                         <button id="loginBtn" type="button" th:onclick="loginUser([[${callback}]])"
-                                class="btn btn-primary btn-lg" disabled>
+                                class="btn btn-primary btn-lg" th:disabled="${hasWebsiteAgreement}">
                             登录
                         </button>
                     </div>
@@ -343,14 +347,14 @@
 <!-- ========== END MAIN CONTENT ========== -->
 
 <!-- Modal -->
-<div class="modal fade" id="exampleModalScrollable" tabindex="-1" role="dialog" aria-labelledby="exampleModalScrollableTitle" aria-hidden="true">
+<div class="modal fade" th:if="${hasWebsiteAgreement}" id="exampleModalScrollable" tabindex="-1" role="dialog" aria-labelledby="exampleModalScrollableTitle" aria-hidden="true">
     <div class="modal-dialog modal-dialog-scrollable" role="document">
         <div class="modal-content">
             <div class="modal-header">
                 <h5 class="modal-title" id="exampleModalScrollableTitle">《服务用户协议》</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
-            <div class="modal-body" th:utext="${websiteAgreementConfig.getAgreementInfo()}">
+            <div class="modal-body" th:utext="${websiteAgreementConfig != null ? websiteAgreementConfig.getAgreementInfo() : ''}">
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-white" data-bs-dismiss="modal">关闭</button>
@@ -379,13 +383,12 @@
 <script th:src="@{dashboard/assets/js/theme.min.js}"></script>
 
 <script th:src="@{common/layer/layer.js}"></script>
-<script th:src="@{common/util/reg.js}"></script>
+<script th:src="@{common/util/reg.js(v='53d9f98718d4db9d')}"></script>
 <script th:src="@{common/custom.js}"></script>
-<script th:src="@{common/custom_ceo.js(v='20260719-logout-fix')}"></script>
+<script th:src="@{common/custom_ceo.js(v='5d20baa3a39e2b21')}"></script>
 <script th:src="@{common/custom_cmo.js}"></script>
-<script th:src="@{common/custom_cto.js(v='20260624-free-package2')}"></script>
+<script th:src="@{common/custom_cto.js(v='0caf60a92d77e52c')}"></script>
 <script th:src="@{common/gt4.js}"></script>
-<script th:src="@{common/node-forge/forge.min.js}"></script>
 
 <!-- JS Plugins Init. -->
 <script>
@@ -401,7 +404,6 @@
             let url = new URL(window.location)
             if (url.searchParams.has("code")) {
                 let code = url.searchParams.get("code");
-                console.log(code)
                 wechatLogin(code)
             }
 
@@ -409,6 +411,10 @@
             // INITIALIZATION OF TOGGLE PASSWORD
             // =======================================================
             new HSTogglePassword('.js-toggle-password')
+            document.getElementById('changePassTarget').addEventListener('click', function () {
+                const shown = document.getElementById('userPassword').type === 'text'
+                this.setAttribute('aria-pressed', String(shown))
+            })
 
 
             // INITIALIZATION OF SELECT
@@ -424,18 +430,16 @@
         l = document.getElementById('loginBtn');
 
     function toggle() {
-        if (this.checked) {
+        if (this.checked && !l.hasAttribute('data-login-pending')) {
             l.removeAttribute('disabled');
         } else {
             l.setAttribute('disabled', '');
         }
     }
 
-    r.addEventListener('change', toggle, false);
+    if (r) r.addEventListener('change', toggle, false);
 })();
 </script>
+<div th:replace="common/common-dashboard::#agent"></div>
 </body>
 </html>
-
-<div th:replace="common/common-dashboard::#agent"></div>
-

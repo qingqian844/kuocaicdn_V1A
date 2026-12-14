@@ -48,22 +48,17 @@ public class AuthorAspect {
         // 获取类中的字段
         String loginUserRoleCode = (String) BeanUtil.getFieldValue(target, "loginUserRoleCode");
         if (!ADMIN.equals(loginUserRoleCode)) {
-            SysUser loginUser = null;
-            try {
-                BaseController baseController = (BaseController) joinPoint.getTarget();
-                loginUser = baseController.getLoginUser();
-            } catch (Exception e) {
-                log.error("解析当前无权限用户失败，此用户视图访问资源：{}", joinPoint.getSignature());
-            }
+            // Never format the full user object: it includes credentials and personal fields.
+            SysUser actor = target instanceof BaseController ? ((BaseController) target).getLoginUser() : null;
+            String actorId = actor == null || actor.getId() == null ? "unknown" : actor.getId().toString();
+            String denied = "当前用户[" + actorId + "]无权限访问[" + joinPoint.getSignature() + "]";
             if (StrUtil.contains(className, REST)) {
-                throw new AuthorityException("当前用户[{}]无权限访问[{}]", loginUser, joinPoint.getSignature()).log();
-            } else {
-                try {
-                    response.sendRedirect("401");
-                } catch (IOException e) {
-                    // 这里是不会执行的，除非没有401
-                    throw new AuthorityException("当前用户[{}]无权限访问[{}]", loginUser, joinPoint.getSignature()).log();
-                }
+                throw new AuthorityException(denied).log();
+            }
+            try {
+                response.sendRedirect("401");
+            } catch (IOException e) {
+                throw new AuthorityException(denied).log();
             }
         }
     }

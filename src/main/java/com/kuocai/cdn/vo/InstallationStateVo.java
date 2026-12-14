@@ -18,6 +18,8 @@ public class InstallationStateVo {
     public static final String COMPLETED = "COMPLETED";
 
     private String status;
+    // Existing installations without a revision start at zero.
+    private long revision;
     private Integer currentStep;
     private Boolean bootstrapPasswordApplied;
     private Boolean adminConfigured;

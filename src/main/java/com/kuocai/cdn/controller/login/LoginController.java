@@ -35,7 +35,7 @@ import java.util.Map;
  */
 @Slf4j
 @Controller
-@Scope(value = "session")
+@Scope(value = "request")
 public class LoginController extends BaseController {
 
     LoginController(SysUserService userService, SmsAsync sendSmsCode,
@@ -62,6 +62,9 @@ public class LoginController extends BaseController {
         if (Assert.isEmpty(userVo.getUserAccount())) {
             return RespResult.paramEmpty("账户");
         }
+        if (userVo.getUserAccount().length() > ValidatorUtils.MAX_ACCOUNT_LENGTH) {
+            return RespResult.fail("账号不能超过 255 个字符");
+        }
         if (Assert.isEmpty(userVo.getUserPwd())) {
             return RespResult.paramEmpty("密码");
         }
@@ -86,6 +89,9 @@ public class LoginController extends BaseController {
     public RespResult loginUser(SysUserVo userVo, HttpServletRequest request) {
         if (Assert.isEmpty(userVo.getUserAccount())) {
             return RespResult.paramEmpty("账户");
+        }
+        if (userVo.getUserAccount().length() > ValidatorUtils.MAX_ACCOUNT_LENGTH) {
+            return RespResult.fail("账号不能超过 255 个字符");
         }
         if (Assert.isEmpty(userVo.getUserPwd())) {
             return RespResult.paramEmpty("密码");
@@ -251,6 +257,9 @@ public class LoginController extends BaseController {
         if (Assert.isEmpty(userAccount)) {
             return RespResult.fail("账户信息不可为空");
         }
+        if (userAccount.length() > ValidatorUtils.MAX_ACCOUNT_LENGTH) {
+            return RespResult.fail("账号不能超过 255 个字符");
+        }
         try {
             sysUserService.sendPassword(userAccount);
         } catch (BusinessException e) {
@@ -267,6 +276,9 @@ public class LoginController extends BaseController {
         }
         if (Assert.isEmpty(userAccount)) {
             return RespResult.fail("账号信息不可为空");
+        }
+        if (userAccount.length() > ValidatorUtils.MAX_ACCOUNT_LENGTH) {
+            return RespResult.fail("账号不能超过 255 个字符");
         }
         SysUser user = userAccount.contains("@")
                 ? userService.queryByEmail(userAccount)
@@ -320,6 +332,9 @@ public class LoginController extends BaseController {
         if (Assert.isEmpty(userAccount) || Assert.isEmpty(code)
                 || Assert.isEmpty(newPassword) || Assert.isEmpty(confirmPassword)) {
             return RespResult.fail("请完整填写重置信息");
+        }
+        if (userAccount.length() > ValidatorUtils.MAX_ACCOUNT_LENGTH) {
+            return RespResult.fail("账号不能超过 255 个字符");
         }
         if (!newPassword.equals(confirmPassword)) {
             return RespResult.fail("两次输入的密码不一致");

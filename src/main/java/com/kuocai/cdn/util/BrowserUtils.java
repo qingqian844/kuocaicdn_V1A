@@ -1,18 +1,18 @@
 package com.kuocai.cdn.util;
 
-import cn.hutool.http.HttpUtil;
+import com.google.common.net.InetAddresses;
+import net.dreamlu.mica.ip2region.core.Ip2regionSearcher;
+import net.dreamlu.mica.ip2region.core.IpInfo;
+import java.util.HashMap;
+import java.util.Map;
 import cn.hutool.http.useragent.UserAgent;
 import cn.hutool.http.useragent.UserAgentUtil;
 import cn.hutool.json.JSONObject;
-import cn.hutool.json.JSONUtil;
 
 import javax.servlet.http.HttpServletRequest;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.URISyntaxException;
-import java.net.UnknownHostException;
-import java.util.HashMap;
-import java.util.Map;
 
 /**
  * 浏览器工具类
@@ -25,50 +25,59 @@ public class BrowserUtils {
     private static final String UNKNOWN = "unknown";
 
     /**
-     * 根据请求获取ip地址
+     * The servlet container supplies the effective peer. A deployment that needs the original
+     * client address must configure its trusted proxy boundary there. Never resolve the server
+     * name or accept an address directly from an HTTP header in the application.
      */
-    public static String getIp(HttpServletRequest request) throws UnknownHostException {
-        String ip = request.getHeader("x-forwarded-for");
-        if (ip == null || ip.isEmpty() || UNKNOWN.equalsIgnoreCase(ip)) {
-            ip = request.getHeader("Proxy-Client-IP");
-        }
-        if (ip == null || ip.isEmpty() || UNKNOWN.equalsIgnoreCase(ip)) {
-            ip = request.getHeader("WL-Proxy-Client-IP");
-        }
-        if (ip == null || ip.isEmpty() || UNKNOWN.equalsIgnoreCase(ip)) {
-            ip = request.getRemoteAddr();
-        }
-        String comma = ",";
-        String localhost = "127.0.0.1";
-        if (ip.contains(comma)) {
-            ip = ip.split(",")[0];
-        }
-        if (localhost.equals(ip)) {
-            // 获取本机真正的ip地址
-            ip = InetAddress.getLocalHost().getHostAddress();
-        }
-        return ip;
+    public static String getIp(HttpServletRequest request) {
+        String peer = request == null ? null : request.getRemoteAddr();
+        if (peer == null || peer.length() > 45 || peer.indexOf('%') >= 0
+                || !InetAddresses.isInetAddress(peer)) return UNKNOWN;
+        return InetAddresses.toAddrString(InetAddresses.forString(peer));
     }
 
-    /**
-     * 获取IP的详细信息
-     *
-     * @param ip ip地址
-     * @return 返回值
-     */
+    /** The bundled regional index is for public IPv4 addresses only. */
+    public static boolean supportsRegionLookup(String value) {
+        if (value == null || value.length() > 15 || value.indexOf(':') >= 0
+                || !InetAddresses.isInetAddress(value)) return false;
+        InetAddress ip = InetAddresses.forString(value);
+        if (ip.isAnyLocalAddress() || ip.isLoopbackAddress() || ip.isLinkLocalAddress()
+                || ip.isSiteLocalAddress() || ip.isMulticastAddress()) return false;
+        byte[] bytes = ip.getAddress();
+        int a = bytes[0] & 255, b = bytes[1] & 255, c = bytes[2] & 255;
+        return a > 0 && a < 224 && !(a == 100 && b >= 64 && b < 128)
+                && !(a == 192 && b == 0 && (c == 0 || c == 2))
+                && !(a == 198 && (b == 18 || b == 19 || (b == 51 && c == 100)))
+                && !(a == 203 && b == 0 && c == 113);
+    }
+
+    /** Compatibility entry for callers outside the login service. No external fallback. */
     public static Map<String, Object> getIpInfo(String ip) {
-        String fullUrl = "https://www.cz88.net/api/cz88/ip/base?ip=" + ip;
-        String result = HttpUtil.createGet(fullUrl).timeout(50000).execute().body();
-        JSONObject jsonObject = JSONUtil.parseObj(result);
-        if (!(Boolean) jsonObject.get("success")) {
+        if (!supportsRegionLookup(ip)) return null;
+        try {
+            return getIpInfo(ip, cn.hutool.extra.spring.SpringUtil.getBean(Ip2regionSearcher.class));
+        } catch (RuntimeException unavailable) {
             return null;
         }
-        JSONObject data = jsonObject.getJSONObject("data");
-        Map<String, Object> ipInfo = new HashMap<>();
-        for (String key : data.keySet()) {
-            ipInfo.put(key, data.get(key));
+    }
+
+    /** Optional local enrichment. Never transmit a login address to an external service. */
+    public static Map<String, Object> getIpInfo(String ip, Ip2regionSearcher ip2regionSearcher) {
+        if (ip2regionSearcher == null || !supportsRegionLookup(ip)) return null;
+        IpInfo region = ip2regionSearcher.memorySearch(ip);
+        if (region == null) return null;
+        Map<String, Object> values = new HashMap<>();
+        values.put("country", regionLabel(region.getCountry()));
+        values.put("city", regionLabel(region.getCity()));
+        values.put("districts", "未知");
+        return values;
+    }
+
+    private static String regionLabel(String value) {
+        if (value == null || value.trim().isEmpty() || "0".equals(value.trim()) || value.length() > 64) {
+            return "未知";
         }
-        return ipInfo;
+        return value.trim();
     }
 
     /**

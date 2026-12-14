@@ -1,0 +1,21 @@
+# Preserve bytes verified by the database loader and serializer tests.
+/src/main/resources/db/ssh-trust/V001__ssh_trust.sql -text whitespace=cr-at-eol
+/src/main/resources/self-hosted/body-io-probe/protocol-v1.json -text whitespace=cr-at-eol
+/src/test/resources/body-io-c-serializer/origin-proof.json -text
+/src/main/resources/self-hosted/body-io-probe/vendor/nginx-1.28.0.tar.gz -text
+/src/test/python/fixtures/body-io-c/*.jsonl* text eol=lf
+/src/test/resources/body-io-c-serializer/*.jsonl* text eol=lf
+/src/main/resources/self-hosted/*.sh text eol=lf
+/src/main/resources/self-hosted/*.py text eol=lf
+/src/main/resources/self-hosted/body-io-probe/**/*.c text eol=lf
+/src/main/resources/self-hosted/body-io-probe/**/*.h text eol=lf
+/src/main/resources/self-hosted/body-io-probe/*.patch text eol=lf
+# Blank context lines in a unified diff need their leading space.
+/src/main/resources/self-hosted/body-io-probe/nginx-1.28.0-body-io.patch whitespace=-blank-at-eol
+/deploy/*.sh text eol=lf
+/deploy/scripts/*.sh text eol=lf
+
+# The templates use the first 16 hex digits of the hash of each delivered script.
+/src/main/resources/static/common/util/reg.js text eol=lf
+/src/main/resources/static/common/custom_ceo.js text eol=lf
+/src/main/resources/static/common/custom_cto.js text eol=lf

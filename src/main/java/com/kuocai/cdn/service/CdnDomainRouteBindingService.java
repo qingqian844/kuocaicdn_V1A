@@ -17,6 +17,11 @@ import java.util.List;
 @Service
 public class CdnDomainRouteBindingService extends BaseService<CdnDomainRouteBinding> {
 
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private NativeResourceGenerationService resourceGenerations;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private org.springframework.beans.factory.ObjectProvider<CdnDomainService> domainOwners;
+
     public static final String STATUS_ACTIVE = "active";
 
     public List<CdnDomainRouteBinding> listActiveByDomainId(Long domainId) {
@@ -31,11 +36,25 @@ public class CdnDomainRouteBindingService extends BaseService<CdnDomainRouteBind
         return queryByWrapper(wrapper);
     }
 
+    /** Real parent update, all children and generation mapping commit before any duplicate SQL child is removed. */
+    @org.springframework.transaction.annotation.Transactional(rollbackFor=Exception.class)
+    public void persistConsolidated(CdnDomain parent) {
+        if(domainOwners==null)throw new IllegalStateException("NATIVE_CONSOLIDATION_DOMAIN_OWNER_REQUIRED");
+        if(resourceGenerations!=null)resourceGenerations.lockConsolidation(parent);
+        domainOwners.getObject().save(parent);
+        persistBindings(parent);
+    }
+
     public void persistBindings(CdnDomain parent) {
         if (parent == null || parent.getId() == null || Assert.isEmpty(parent.getRouteBindings())) {
             return;
         }
-        deleteByDomainId(parent.getId());
+        com.kuocai.cdn.plugin.adapter.ProviderRetirement.mutateBindings(parent,()->persistBindingsOwned(parent));
+    }
+
+    private void persistBindingsOwned(CdnDomain parent) {
+        com.kuocai.cdn.plugin.adapter.ProviderRetirement.requireMutable(parent.getId());
+        deleteBindingsOwned(parent.getId());
         Date now = new Date();
         for (CdnDomainRouteBinding binding : parent.getRouteBindings()) {
             binding.setId(null);
@@ -48,15 +67,28 @@ public class CdnDomainRouteBindingService extends BaseService<CdnDomainRouteBind
             binding.setUpdateTime(now);
             save(binding);
         }
+        if(resourceGenerations!=null)resourceGenerations.bindConsolidated(parent,parent.getRouteBindings());
+        if(parent.getRouteBindings().stream().anyMatch(b -> com.kuocai.cdn.plugin.adapter.ProviderRegistry.isPlugin(b.getRoute()))) cn.hutool.extra.spring.SpringUtil.getBean(com.kuocai.cdn.plugin.adapter.ProviderNativeService.class).remapMulti(parent);
+        if(resourceGenerations!=null)resourceGenerations.finishConsolidation(parent,parent.getRouteBindings());
     }
 
     public void deleteByDomainId(Long domainId) {
         if (domainId == null) {
             return;
         }
+        com.kuocai.cdn.plugin.adapter.ProviderRetirement.deleteBindings(domainId,()->deleteBindingsOwned(domainId));
+    }
+
+    private void deleteBindingsOwned(Long domainId) {
         QueryWrapper<CdnDomainRouteBinding> wrapper = new QueryWrapper<>();
         wrapper.eq("domain_id", domainId);
         dao.delete(wrapper);
+    }
+
+    /** Only the checked original-domain finalizer may remove retained real child bindings. */
+    public void finalizeProviderRetirementBindings(Long domainId) {
+        NativeRetirementCoordinator.requireFinalizing(domainId);
+        dao.delete(new QueryWrapper<CdnDomainRouteBinding>().eq("domain_id",domainId));
     }
 
     public CdnDomain toChildDomain(CdnDomain parent, CdnDomainRouteBinding binding) {

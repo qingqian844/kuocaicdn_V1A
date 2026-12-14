@@ -333,4 +333,17 @@ public class DomainStatisticsController extends BaseController {
             throw new BusinessException(e.getMessage());
         }
     }
+    @RateLimiter @GetMapping("queryTopUri")
+    public RespResult queryTopUri(Long domainId,Long bindingId,String startTime,String endTime){
+        CdnDomain domain=service.queryById(domainId);RespResult denied=checkDomainAccess(domain);if(denied!=null)return denied;
+        try{DateTime start=DateUtil.parse(startTime),end=DateUtil.parse(endTime);if(start.getTime()<0||end.getTime()<=start.getTime()||end.getTime()>System.currentTimeMillis()||end.getTime()-start.getTime()>7L*86400000)return RespResult.fail("请选择不超过7天的完整时间窗口");
+            if("multi_cdn".equals(domain.getRoute())&&bindingId==null)return RespResult.fail("请选择多线路域名的具体线路完整来源");
+            if(!"multi_cdn".equals(domain.getRoute()))CdnStatisticsPlatformFactory.getCdnPlatform(domain.getRoute());
+            com.alibaba.fastjson.JSONObject fresh="multi_cdn".equals(domain.getRoute())?statisticsService.queryTopUriFresh(domain,bindingId,start,end,loginUserId):statisticsService.queryTopUriFresh(domain,start,end,loginUserId);RespResult currentAccess=checkDomainAccess(service.queryById(domainId));if(currentAccess!=null)return currentAccess;com.kuocai.cdn.vo.statistics.TopUri top=fresh.getObject(TOP_URI,com.kuocai.cdn.vo.statistics.TopUri.class);if(top==null)return RespResult.fail("排名来源尚未完整确认");
+            com.alibaba.fastjson.JSONObject output=new com.alibaba.fastjson.JSONObject();output.put("reqNumResult",topRows(top.getReqNumResult()));output.put("fluxResult",topRows(top.getFluxResult()));return RespResult.success("完整窗口URI排名",output);
+        }catch(Exception failure){return RespResult.fail("排名来源未完成或当前授权无效，请稍后重新查询");}
+    }
+    private static com.alibaba.fastjson.JSONArray topRows(java.util.List<com.kuocai.cdn.vo.statistics.TopUri.DataNum> rows){if(rows==null||rows.size()>100)throw new IllegalArgumentException("Top source unavailable");com.alibaba.fastjson.JSONArray out=new com.alibaba.fastjson.JSONArray();for(com.kuocai.cdn.vo.statistics.TopUri.DataNum row:rows){if(row==null||row.getValue()==null||row.getValue()<0)throw new IllegalArgumentException("Top source unavailable");com.alibaba.fastjson.JSONObject value=new com.alibaba.fastjson.JSONObject();value.put("url",row.getUrl());value.put("value",Long.toString(row.getValue()));out.add(value);}return out;}
+    @RateLimiter @GetMapping("topUriBindings")
+    public RespResult topUriBindings(Long domainId){CdnDomain domain=service.queryById(domainId);RespResult denied=checkDomainAccess(domain);if(denied!=null)return denied;com.alibaba.fastjson.JSONObject output=new com.alibaba.fastjson.JSONObject();com.alibaba.fastjson.JSONArray rows=new com.alibaba.fastjson.JSONArray();boolean multi="multi_cdn".equals(domain.getRoute());if(multi)for(com.kuocai.cdn.entity.CdnDomainRouteBinding binding:cn.hutool.extra.spring.SpringUtil.getBean(com.kuocai.cdn.service.CdnDomainRouteBindingService.class).listActiveByDomainId(domainId)){if(!java.util.Objects.equals(binding.getUserId(),domain.getUserId())||!java.util.Objects.equals(binding.getDomainName(),domain.getDomainName()))throw new IllegalArgumentException("Current route binding required");com.alibaba.fastjson.JSONObject row=new com.alibaba.fastjson.JSONObject();row.put("id",String.valueOf(binding.getId()));row.put("label",binding.getRoute());rows.add(row);}output.put("multi",multi);output.put("bindings",rows);return RespResult.success("当前线路",output);}
 }

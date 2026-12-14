@@ -78,7 +78,7 @@ public class MvcConfig implements WebMvcConfigurer, ErrorPageRegistrar {
                 .excludePathPatterns(
                         "/", "/health", "/index", "/product_price", "/contact", "/alipay-authentication-redirect",
                         "/login/**", "/admin-login", "/user-login", "/register", "/register-email", "/forget", "/SysUser/registerUser", "/SysUser/registerUserByEmail", "/sign", "/MP_verify_uTqpCgnxTUMc708G.txt", "/robots.txt", "/getWechatQrCode", "/wechatBinding", "/wechatOpenIdLogin", "/kuocaiadmin",
-                        "/FaceCertifyVerify/i/**", "/api/**", "/internal/scdn/**",
+                        "/FaceCertifyVerify/i/**", "/plugin-platform/v1/public/**", "/api/**", "/internal/scdn/**",
                         "/400", "/401", "/403", "/404", "/500", "/banned",
                         "/image/**", "/**/front/**", "/**/dashboard/assets/**", "/**/common/**")
                 .order(1);

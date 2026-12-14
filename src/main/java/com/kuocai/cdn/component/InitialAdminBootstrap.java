@@ -5,7 +5,6 @@ import com.kuocai.cdn.service.InstallationStateService;
 import com.kuocai.cdn.service.SysUserService;
 import com.kuocai.cdn.util.Assert;
 import com.kuocai.cdn.util.JedisUtil;
-import com.kuocai.cdn.util.PasswordUtils;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
@@ -45,12 +44,13 @@ public class InitialAdminBootstrap implements ApplicationRunner {
             log.error("首次安装无法设置临时密码：数据库中没有管理员账号");
             return;
         }
+        if (admins.size() != 1) {
+            throw new IllegalStateException("首次安装管理员记录不唯一");
+        }
         SysUser admin = admins.get(0);
-        admin.setUserPwd(PasswordUtils.hash(bootstrapPassword));
-        admin.setPwdSalt(null);
-        userService.save(admin);
-        JedisUtil.delKey("user:" + admin.getId());
-        installationStateService.update(state -> state.setBootstrapPasswordApplied(true), admin.getId());
-        log.info("首次安装临时管理员密码已写入，管理员账号：{}", admin.getUserName());
+        if (installationStateService.applyBootstrap(admin.getId(), bootstrapPassword)) {
+            JedisUtil.delKey("user:" + admin.getId());
+            log.info("首次安装临时管理员密码已写入");
+        }
     }
 }

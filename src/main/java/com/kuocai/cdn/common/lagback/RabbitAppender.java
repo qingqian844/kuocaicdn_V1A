@@ -27,37 +27,45 @@ public class RabbitAppender extends AppenderBase<ILoggingEvent> {
     private Channel channel;
 
     @Override
-    public void start() {
-        String vhost = "dev".equals(profile) ? "/kuocaicdn_dev" : "/kuocaicdn";
-        ConnectionFactory connectionFactory = RabbitFastStart.getConnectionFactory(vhost);
-        boolean isConnection = true;
+    public synchronized void start() {
+        if (isStarted()) return;
         try {
-            connection = connectionFactory.newConnection();
-        } catch (IOException | TimeoutException ignored) {
-            isConnection = false;
+            ConnectionFactory factory = RabbitFastStart.getConnectionFactory();
+            if (factory != null) connection = factory.newConnection();
+        } catch (IOException | TimeoutException | RuntimeException unavailable) {
+            addWarn("Optional RabbitMQ logging unavailable. Local appenders remain active.");
         }
-        if (isConnection) {
-            super.start();
-        }
+        super.start();
     }
 
     @Override
-    public void stop() {
-        try {
-            channel.close();
-            connection.close();
-        } catch (IOException | TimeoutException ignored) {
-        }
+    public synchronized void stop() {
         super.stop();
+        Channel oldChannel = channel;
+        Connection oldConnection = connection;
+        channel = null;
+        connection = null;
+        try {
+            if (oldChannel != null && oldChannel.isOpen()) oldChannel.close();
+        } catch (IOException | TimeoutException | RuntimeException ignored) {
+            // Always close the connection, even if the channel already closed.
+        } finally {
+            try {
+                if (oldConnection != null) oldConnection.close(3000);
+            } catch (IOException | RuntimeException ignored) {
+                // Shutdown remains idempotent even during reconnection.
+            }
+        }
     }
 
     private void send(String message) {
         try {
-            if (channel == null || !channel.isOpen()) {
-                channel = connection.createChannel();
-            }
-            channel.basicPublish("boot.direct", "direct.logs", MessageProperties.PERSISTENT_TEXT_PLAIN, message.getBytes());
-        } catch (IOException ignored) {
+            if (connection == null || !connection.isOpen()) return;
+            if (channel == null || !channel.isOpen()) channel = connection.createChannel();
+            if (channel != null) channel.basicPublish("boot.direct", "direct.logs",
+                    MessageProperties.PERSISTENT_TEXT_PLAIN, message.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (IOException | RuntimeException ignored) {
+            // Optional transport failures must not disrupt local file logging.
         }
     }
 
@@ -99,6 +107,7 @@ public class RabbitAppender extends AppenderBase<ILoggingEvent> {
 
     @Override
     protected void append(ILoggingEvent iLoggingEvent) {
+        if (connection == null || !connection.isOpen()) return;
         Map<String, String> mdcMap = iLoggingEvent.getMDCPropertyMap();
         String requestId = null;
         if (mdcMap != null) {

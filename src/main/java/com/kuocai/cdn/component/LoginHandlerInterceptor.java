@@ -10,13 +10,11 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
 
 import javax.annotation.Nonnull;
-import javax.servlet.http.Cookie;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import java.net.URLEncoder;
 import java.util.Arrays;
 import java.util.Map;
-import java.util.stream.Collectors;
 
 /**
  * 登录拦截器
@@ -36,47 +34,6 @@ public class LoginHandlerInterceptor implements HandlerInterceptor {
         if (AdminPathUtils.isConfiguredRequestPath(request.getRequestURI())) {
             return true;
         }
-        String requestURI = request.getRequestURI() + "?";
-        Map<String, String[]> parameterMap = request.getParameterMap();
-        String params = parameterMap.keySet().stream().map(k -> k + "=" + parameterMap.get(k)[0]).collect(Collectors.joining("&"));
-        requestURI += params;
-        String redirectUrl = "/user-login?callback=" + URLEncoder.encode(requestURI, "UTF-8");
-        // 获取 token cookie
-        /** Cookie[] cookies = request.getCookies();
-         String token = null;
-         for (Cookie cookie : cookies) {
-         if ("kuocai_cdn_token".equals(cookie.getName())) {
-         token = cookie.getValue();
-         break;
-         }
-         }
-         if (Assert.isEmpty(token)) {
-         log.info("请求已被拦截，原因：尚未登录的用户，Cookie为空");
-         response.sendRedirect(redirectUrl);
-         return false;
-         }
-         // 双重验证
-         if (!JedisUtil.exists("token:" + token)) {
-         log.error("请求已被拦截，原因：Token已过期");
-         response.sendRedirect(redirectUrl);
-         return false;
-         } **/
-        // token map
-        // Map<String, String> userMap = null;
-        /** try {
-         userMap = JwtUtil.getValidationsObjects(token);
-         } catch (Exception e) {
-         // Token 验证不通过
-         log.error("请求已被拦截，原因：Token验证未通过，{}", e.getMessage());
-         response.sendRedirect(redirectUrl);
-         return false;
-         }
-         Object claims = request.getAttribute(JwtUtil.CLAIMS_KEY);
-         if (null == claims) {
-         // Auth Token 没有通过
-         response.sendRedirect(redirectUrl);
-         return false;
-         } **/
         Map<String, String> userMap = JwtUtil.claimsFormRequest(request);
         if (Assert.isEmpty(userMap)) {
             // Auth Token To userMap 转换失败
@@ -84,6 +41,16 @@ public class LoginHandlerInterceptor implements HandlerInterceptor {
                 response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
                 writeJson(response, RespResult.fail("登录已过期，请重新登录"));
                 return false;
+            }
+            // getParameterMap also contains form parts. Never put a submitted form in a URL.
+            String redirectUrl = "/user-login";
+            if ("GET".equals(request.getMethod())) {
+                String callback = request.getRequestURI();
+                String query = request.getQueryString();
+                if (Assert.notEmpty(query)) {
+                    callback += "?" + query;
+                }
+                redirectUrl += "?callback=" + URLEncoder.encode(callback, "UTF-8");
             }
             response.sendRedirect(redirectUrl);
             return false;
@@ -97,7 +64,6 @@ public class LoginHandlerInterceptor implements HandlerInterceptor {
             }
         }
         // END 封禁
-        // request.setAttribute(JwtUtil.CLAIMS_KEY, userMap);
         // Token 验证通过 传递 userId
         request.setAttribute("userId", Long.valueOf(userMap.get("userId")));
         return true;

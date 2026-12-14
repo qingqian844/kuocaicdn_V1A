@@ -251,8 +251,8 @@
                     <div class="mb-4">
                         <label class="form-label" for="userAccount">账户</label>
                         <input value="" type="text" class="form-control form-control-lg" name="email"
-                               id="userAccount" maxlength="30"
-                               tabindex="1" placeholder="请输入手机号/邮箱" aria-label="email@address.com" required>
+                               id="userAccount" autocomplete="username"
+                               tabindex="1" placeholder="请输入手机号/邮箱" aria-label="手机号或邮箱" required>
                     </div>
                     <!-- End Form -->
 
@@ -270,7 +270,7 @@
                             <input id="userPassword" value="" type="password"
                                    class="js-toggle-password form-control form-control-lg"
                                    name="password" placeholder="请输入密码"
-                                   aria-label="8+ characters required" required minlength="8" maxlength="16"
+                                   aria-label="密码" autocomplete="current-password" required
                                    data-hs-toggle-password-options='{
                                                                            "target": "#changePassTarget",
                                                                            "defaultClass": "bi-eye-slash",
@@ -329,11 +329,11 @@
 
 <script th:src="@{dashboard/assets/js/index.var.js}"></script>
 <script th:src="@{common/layer/layer.js}"></script>
-<script th:src="@{common/util/reg.js}"></script>
+<script th:src="@{common/util/reg.js(v='53d9f98718d4db9d')}"></script>
 <script th:src="@{common/custom.js}"></script>
-<script th:src="@{common/custom_ceo.js(v='20260719-logout-fix')}"></script>
+<script th:src="@{common/custom_ceo.js(v='5d20baa3a39e2b21')}"></script>
 <script th:src="@{common/custom_cmo.js}"></script>
-<script th:src="@{common/custom_cto.js(v='20260624-free-package2')}"></script>
+<script th:src="@{common/custom_cto.js(v='0caf60a92d77e52c')}"></script>
 
 
 <!-- JS Plugins Init. -->

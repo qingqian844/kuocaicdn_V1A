@@ -17,9 +17,10 @@ import time
 import urllib.error
 import urllib.request
 import urllib.parse
+import importlib.util
 
 CONFIG_FILE = "/etc/kuocai-edge/agent.json"
-AGENT_VERSION = "1.5.12"
+AGENT_VERSION = "1.7.0"
 RELEASE_ROOT = "/etc/kuocai-edge/releases"
 ACTIVE_LINK = "/etc/nginx/kuocai-edge"
 STREAM_ACTIVE_LINK = "/etc/nginx/kuocai-edge-stream"
@@ -31,6 +32,53 @@ CACHE_CLEANUP_INTERVAL_SECONDS = 600
 STATISTICS_READ_LIMIT = 4 * 1024 * 1024
 _CPU_SAMPLE = None
 _LAST_CACHE_CLEANUP = 0
+_BODY_IO = None
+_BODY_IO_MODULE = None
+
+
+def body_io_spool():
+    global _BODY_IO, _BODY_IO_MODULE
+    if _BODY_IO is None:
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'kuocai-body-io-agent.py')
+        spec = importlib.util.spec_from_file_location('kuocai_body_io_companion', path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        if module.VERSION != AGENT_VERSION:
+            raise RuntimeError('body I/O companion version mismatch')
+        _BODY_IO_MODULE, _BODY_IO = module, module.BodyIoSpool()
+    return _BODY_IO
+
+
+def body_source_lines(domain):
+    source = domain.get('sourceMeasurement')
+    if source is None:
+        return []
+    fields = ('generationId','assignmentId','streamId','hostEpoch','configRevision','nodeId')
+    if not isinstance(source,dict) or source.get('profileId') != 'self-hosted-body-io-v1' or source.get('schemaVersion') != '1' or any(not isinstance(source.get(key),str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:-]{0,159}',source[key]) for key in fields):
+        raise ValueError('invalid host body I/O source scope')
+    result = ['    kc_body_io_scope '+ ' '.join(source[key] for key in fields) + ';']
+    peers = domain.get('sourceCachePeerEndpoints')
+    if peers is not None:
+        if not isinstance(peers,list) or not 1<=len(peers)<=32 or any(not isinstance(peer,str) or len(peer)>300 or re.search(r'[\s;{}\\]',peer) or ':' not in peer for peer in peers):
+            raise ValueError('invalid trusted cache-peer marker')
+        # Java's normalized relay config sends every actual attempt to cache peers.
+        # Never depend on a DNS-address whitelist miss falling back to origin.
+        result.append('    kc_body_io_peer_role cache-peer;')
+    else:
+        result.append('    kc_body_io_peer_role origin;')
+    return result
+
+
+def prepare_body_io_directory():
+    uid,gid,_ = nginx_worker_identity()
+    parent = '/var/lib/kuocai-edge'
+    journal = parent+'/body-io'
+    os.makedirs(parent,mode=0o750,exist_ok=True)
+    os.chown(parent,0,gid);os.chmod(parent,0o750)
+    os.makedirs(journal,mode=0o700,exist_ok=True)
+    if os.path.islink(journal):
+        raise RuntimeError('body I/O journal directory must not be a symlink')
+    os.chown(journal,uid,gid);os.chmod(journal,0o700)
 
 
 def load_agent_config():
@@ -145,6 +193,7 @@ def normalize_cache_policy(value, require_disk=True):
         "cleanupAgeDays": age_days,
         "cleanupMinHits": min_hits,
         "trackingStartedAt": tracking_started,
+        "bodyIoMeasurementEnabled": source.get("bodyIoMeasurementEnabled") is True,
     }
 
 
@@ -193,6 +242,29 @@ def api_request(config, method, path, payload=None):
     if body.get("code") != "SUCCESS":
         raise RuntimeError(body.get("message") or "control plane request failed")
     return body.get("data")
+
+
+def body_io_api_request(config, method, path, payload):
+    """Keep the bounded body journal wire exact without changing legacy statistics transport."""
+    if method != 'POST' or path != '/api/self-hosted/agent/body-io':
+        raise ValueError('invalid body I/O endpoint')
+    body_io_spool()
+    data = _BODY_IO_MODULE.canonical(payload).encode('utf-8')
+    if len(data) > _BODY_IO_MODULE.MAX_BATCH:
+        raise ValueError('body I/O wire batch exceeds limit')
+    request = urllib.request.Request(config['controlPlane'].rstrip('/')+path,data=data,method='POST')
+    request.add_header('Authorization','Bearer '+config['token'])
+    request.add_header('X-Kuocai-Node-Id',str(config['nodeId']))
+    request.add_header('Accept','application/json')
+    request.add_header('Content-Type','application/json')
+    with urllib.request.urlopen(request,timeout=5) as response:
+        raw = response.read(_BODY_IO_MODULE.MAX_BATCH+1)
+    if len(raw) > _BODY_IO_MODULE.MAX_BATCH:
+        raise ValueError('body I/O acknowledgement exceeds limit')
+    result = json.loads(raw.decode('utf-8'),object_pairs_hook=_BODY_IO_MODULE.unique_object)
+    if not isinstance(result,dict) or result.get('code') != 'SUCCESS':
+        raise RuntimeError('body I/O control plane request failed')
+    return result.get('data')
 
 
 def safe_name(domain):
@@ -785,6 +857,7 @@ def server_common(name, domain_name, origin_host, domain, origin_config, cache, 
     locations.extend(follow_redirect_location(origin_host, origin_config))
     common = ["    server_name %s;" % domain_name,
               "    access_log /var/log/nginx/kuocai-edge-access.log kuocai_edge;"]
+    common.extend(body_source_lines(domain))
     common.extend(attack_protection_server_lines(name, attack_protection_settings(advanced)))
     common.extend(access_server_lines(access))
     common.extend(advanced_server_lines(advanced))
@@ -820,6 +893,7 @@ def write_icp_blocked_domain_config(release_dir, domain):
         '    add_header Cache-Control "no-store" always;',
         "    return 451 %s;" % nginx_string(ICP_BLOCK_PAGE),
     ]
+    common.extend(body_source_lines(domain))
     blocks = ["server {", *listeners, *common, "}"]
     if int(domain.get("httpsEnabled") or 0) == 1:
         certificate = domain.get("certificate") or ""
@@ -901,6 +975,7 @@ def write_domain_config(release_dir, domain, cache_zone="kuocai_edge_cache"):
                 "server {",
                 *http_listeners,
                 "    server_name %s;" % domain_name,
+                *body_source_lines(domain),
                 *attack_protection_server_lines(name, attack_settings),
                 "    return %d https://$host$request_uri;" % redirect_code,
                 "}",
@@ -967,7 +1042,8 @@ def write_port_forward_config(release_dir, rule):
 def base_config_content(cache_policy):
     cache_dir = cache_policy["directory"]
     cache_zone = cache_zone_name(cache_dir)
-    return """proxy_cache_path %s levels=1:2 keys_zone=%s:100m max_size=%dg inactive=3650d use_temp_path=off;
+    journal = 'kc_body_io_journal /var/lib/kuocai-edge/body-io;\n' if cache_policy.get('bodyIoMeasurementEnabled') is True else ''
+    return journal + """proxy_cache_path %s levels=1:2 keys_zone=%s:100m max_size=%dg inactive=3650d use_temp_path=off;
 log_format kuocai_edge '$msec|$scheme|$host|$request_uri|$status|$body_bytes_sent|$upstream_cache_status|$request_time|$upstream_status';
 include /etc/nginx/kuocai-edge/*.conf;
 server {
@@ -1237,11 +1313,23 @@ def retire_previous_nginx_workers(worker_pids):
 def apply_config(config, desired):
     version = int(desired.get("version") or 0)
     cache_policy = normalize_cache_policy(desired.get("cachePolicy"))
+    spool = body_io_spool()
+    spool.remember_desired(desired)
+    if any(domain.get('sourceMeasurement') for domain in desired.get('domains') or []) and not cache_policy['bodyIoMeasurementEnabled']:
+        raise RuntimeError('body I/O scoped domains require explicit host cache policy enablement')
+    if cache_policy['bodyIoMeasurementEnabled']:
+        prepare_body_io_directory()
+    spool.begin_apply()
     cache_zone = cache_zone_name(cache_policy["directory"])
     warnings = {}
     release_dir = os.path.join(RELEASE_ROOT, str(version))
-    if os.path.exists(release_dir):
-        shutil.rmtree(release_dir)
+    # The old release may still be served after a daemon restart or missing acknowledgement.
+    # Build in a new private directory, even for the same revision. Rollback keeps a live target.
+    try:
+        os.mkdir(release_dir, mode=0o700)
+    except FileExistsError:
+        release_dir += "." + os.urandom(12).hex()
+        os.mkdir(release_dir, mode=0o700)
     http_release_dir = os.path.join(release_dir, "http")
     stream_release_dir = os.path.join(release_dir, "stream")
     os.makedirs(http_release_dir, mode=0o700)
@@ -1308,7 +1396,15 @@ def apply_config(config, desired):
         previous_workers = nginx_worker_pids()
         reload_nginx()
         retire_previous_nginx_workers(previous_workers)
+        # Only the actually selected files, including kept fallbacks, may assert loaded scopes.
+        # /proc sampling never treats retire_previous's SIGQUIT as observed process exit.
+        try:
+            spool.observe_live()
+            spool.active_config(version,http_release_dir)
+        except Exception as error:
+            warnings['body-io'] = 'body I/O active configuration evidence pending: '+type(error).__name__
         save_active_cache_policy(cache_policy)
+        save_uri_statistics_config(version, [name for name in domain_files.values() if name not in warnings])
     except Exception:
         if old_target:
             rollback_link = ACTIVE_LINK + ".rollback"
@@ -1640,6 +1736,7 @@ def parse_statistics_line(line):
     bucket_start = int(timestamp // 300 * 300) * 1000
     return {
         "domainName": host,
+        "_uri": "|".join(fields[3:-5] if has_upstream_status else fields[3:-4]),
         "bucketStart": bucket_start,
         "edgeBytes": body_bytes,
         "originBytes": body_bytes if origin else 0,
@@ -1679,40 +1776,93 @@ def merge_statistics_metric(result, metric):
                                               int(metric.get("peakOriginBandwidthBps") or 0))
 
 
+def save_uri_statistics_config(version, domains):
+    connection = open_cache_access_db()
+    try:
+        names = sorted(set(domains))
+        identity = hashlib.sha256(json.dumps([version, names]).encode("utf-8")).hexdigest()
+        if access_state(connection, "uri_config") != identity:
+            set_access_state(connection, "uri_config", identity)
+            set_access_state(connection, "uri_domains", json.dumps(names))
+            set_access_state(connection, "uri_coverage_start", (int(time.time()) // 300 + 1) * 300000)
+            connection.commit()
+    finally:
+        connection.close()
+
+
 def prepare_statistics_batch():
     if not os.path.exists(CACHE_ACCESS_LOG):
         return None
     connection = open_cache_access_db()
     try:
+        pending = access_state(connection, "statistics_pending_v2")
+        if pending:
+            return json.loads(pending)
         file_stat = os.stat(CACHE_ACCESS_LOG)
         stored_inode = access_state(connection, "statistics_inode")
-        stored_offset = access_state(connection, "statistics_offset")
-        start_offset = int(stored_offset or 0)
-        if str(file_stat.st_ino) != str(stored_inode or "") or file_stat.st_size < start_offset:
+        start_offset = int(access_state(connection, "statistics_offset") or 0)
+        rotated = str(file_stat.st_ino) != str(stored_inode or "") or file_stat.st_size < start_offset
+        if rotated:
             start_offset = 0
         with open(CACHE_ACCESS_LOG, "rb") as stream:
             stream.seek(start_offset)
             data = stream.read(STATISTICS_READ_LIMIT)
-        if not data:
-            return None
         last_newline = data.rfind(b"\n")
-        if last_newline < 0:
-            return None
-        data = data[:last_newline + 1]
-        end_offset = start_offset + len(data)
-        metrics = {}
-        for raw_line in data.splitlines():
+        data = data[:last_newline + 1] if last_newline >= 0 else b""
+        domains = json.loads(access_state(connection, "uri_domains") or "[]")
+        config_id = access_state(connection, "uri_config") or "unconfigured"
+        coverage_start = int(access_state(connection, "uri_coverage_start") or ((int(time.time()) // 300 + 1) * 300000))
+        if rotated:
+            coverage_start = (int(time.time()) // 300 + 1) * 300000
+        metrics, uri_metrics = {}, {}
+        consumed = 0
+        invalid_uri = False
+        last_bucket = None
+        for raw_line in data.splitlines(keepends=True):
             metric = parse_statistics_line(raw_line.decode("utf-8", errors="replace"))
             if metric:
+                uri = metric.get("_uri") or ""
+                uri_key = (metric["domainName"], metric["bucketStart"], uri)
+                metric_key = (metric["domainName"], metric["bucketStart"])
+                if ((metric_key not in metrics and len(metrics) >= 2000)
+                        or (uri_key not in uri_metrics and len(uri_metrics) >= 2000)):
+                    break  # Never drop/truncate URI dimensions: resume exact next byte in a new batch.
                 merge_statistics_metric(metrics, metric)
-        batch_id = hashlib.sha256(("%s:%s:%s" %
-                                   (file_stat.st_ino, start_offset, end_offset)).encode("ascii")).hexdigest()
-        return {
-            "batchId": batch_id,
-            "metrics": list(metrics.values()),
-            "_inode": file_stat.st_ino,
-            "_offset": end_offset,
-        }
+                last_bucket = metric["bucketStart"]
+                if metric["domainName"] in domains:
+                    if (metric["bucketStart"] < int(time.time() * 1000) - 90 * 86400000
+                            or metric["bucketStart"] > int(time.time() * 1000)
+                            or not uri.startswith("/") or uri.startswith("//") or len(uri) > 2048
+                            or any(ord(ch) <= 32 or ord(ch) == 127 or ch == "\\" for ch in uri)):
+                        invalid_uri = True
+                    else:
+                        row = uri_metrics.setdefault(uri_key, {"domainName": metric["domainName"],
+                            "bucketStart": metric["bucketStart"], "uri": uri, "requestCount": 0, "edgeBytes": 0})
+                        row["requestCount"] += metric["requestCount"]
+                        row["edgeBytes"] += metric["edgeBytes"]
+            elif raw_line.strip():
+                invalid_uri = True
+            consumed += len(raw_line)
+        end_offset = start_offset + consumed
+        if invalid_uri:
+            coverage_start = (int(time.time()) // 300 + 1) * 300000
+        eof = end_offset == file_stat.st_size
+        coverage_end = (int(time.time()) // 300) * 300000 if eof else (last_bucket or coverage_start)
+        coverage_end = max(coverage_start, coverage_end)
+        epoch = hashlib.sha256((str(file_stat.st_ino) + ":" + config_id + ":" + str(coverage_start)).encode("utf-8")).hexdigest()
+        uri_coverage = {"epoch": epoch, "fromOffset": start_offset, "toOffset": end_offset,
+                        "coverageStart": coverage_start, "coverageEnd": coverage_end, "domains": domains}
+        # The end watermark participates in identity, allowing an explicitly acknowledged zero-traffic interval.
+        batch_id = hashlib.sha256(json.dumps([file_stat.st_ino, start_offset, end_offset, epoch, coverage_end]).encode("ascii")).hexdigest()
+        batch = {"batchId": batch_id, "metrics": list(metrics.values()), "_inode": file_stat.st_ino,
+                 "_offset": end_offset, "_coverageStart": coverage_start, "_createdAt": int(time.time() * 1000)}
+        if domains:
+            batch.update({"uriProtocol": 2, "uriMetrics": list(uri_metrics.values()), "uriCoverage": uri_coverage})
+        elif not consumed:
+            return None
+        set_access_state(connection, "statistics_pending_v2", json.dumps(batch, sort_keys=True))
+        connection.commit()
+        return batch
     finally:
         connection.close()
 
@@ -1720,8 +1870,13 @@ def prepare_statistics_batch():
 def commit_statistics_batch(batch):
     connection = open_cache_access_db()
     try:
+        pending = json.loads(access_state(connection, "statistics_pending_v2") or "{}")
+        if pending.get("batchId") != batch["batchId"]:
+            raise RuntimeError("statistics pending batch identity changed")
+        set_access_state(connection, "statistics_pending_v2", "")
         set_access_state(connection, "statistics_inode", batch["_inode"])
         set_access_state(connection, "statistics_offset", batch["_offset"])
+        set_access_state(connection, "uri_coverage_start", batch["_coverageStart"])
         connection.commit()
     finally:
         connection.close()
@@ -1731,10 +1886,15 @@ def report_statistics(config):
     batch = prepare_statistics_batch()
     if not batch:
         return
-    api_request(config, "POST", "/api/self-hosted/agent/statistics", {
-        "batchId": batch["batchId"],
-        "metrics": batch["metrics"],
-    })
+    created_at = batch.get("_createdAt")
+    if (not isinstance(created_at, int) or created_at < 0
+            or int(time.time() * 1000) - created_at >= 7 * 86400000):
+        raise RuntimeError("statistics pending exceeds receipt retention; manual reconciliation required; offset retained")
+    payload = {key: value for key, value in batch.items() if not key.startswith("_")}
+    ack = api_request(config, "POST", "/api/self-hosted/agent/statistics", payload)
+    if batch.get("uriProtocol") == 2 and (not isinstance(ack, dict)
+            or ack.get("uriProtocol") != 2 or ack.get("batchId") != batch["batchId"]):
+        raise RuntimeError("URI statistics v2 acknowledgement missing; source offset retained")
     commit_statistics_batch(batch)
 
 
@@ -1787,6 +1947,8 @@ def process_cache_jobs(config, jobs):
 def main():
     config = load_agent_config()
     os.makedirs(RELEASE_ROOT, exist_ok=True)
+    spool = body_io_spool()
+    _BODY_IO_MODULE.start_reporter(config,body_io_api_request,spool=spool,interval=1.0)
     applied = 0
     last_error = ""
     config_warning = ""

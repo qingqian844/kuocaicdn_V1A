@@ -1,0 +1,44 @@
+{
+  "originDirectory": "src/test/resources/body-io-c-serializer",
+  "scope": "Actual extracted C serializer compiled and executed with MSVC; simulated event/process values; no Linux Nginx runtime/oracle acceptance",
+  "originProofSha256": "6d2af194a05e80745dbc5f99554731539b269497e87762b502eca4546ef8d0a8",
+  "files": [
+    {
+      "file": "actual-main.jsonl",
+      "sha256": "69b3aff40c05b0f5c426b605158c68c9b5a33057bfd6c8bf92ec51f1b1bad26e"
+    },
+    {
+      "file": "actual-child.jsonl",
+      "sha256": "871a4329407dfa7703f121b7b7f1e960fdbc6a4269fc076e459ef7303bcd3268"
+    },
+    {
+      "file": "actual-unknown.jsonl",
+      "sha256": "a4f9ee95c6a25837b026be865a3afab4c501b7c60e92acce9f6b18583a845b52"
+    },
+    {
+      "file": "actual-main.jsonl.closed",
+      "sha256": "168b09f570d9d836a244c80e736fe2f88bb6743e727db2658b55a03c503d7638"
+    },
+    {
+      "file": "actual-child.jsonl.closed",
+      "sha256": "8078dc71ca9fe84346a1aa3336bc33dce0e442c840920951c65041818282f8bf"
+    },
+    {
+      "file": "actual-unknown.jsonl.closed",
+      "sha256": "013a03208cd6d99c3cc30423398701ddb1259f380740340c5f6b9930d050b871"
+    },
+    {
+      "file": "bad-hash.jsonl",
+      "sha256": "ac2dac67f5108e79cb37ea7a685976f137ace4eaeaf3f551bcda2b46da2e3edd"
+    },
+    {
+      "file": "bad-noncanonical-backslash.jsonl",
+      "sha256": "d8bccf704045109a9ad87c98bfc5bd705296e9739ee76059a9c601a4f2dfae64"
+    },
+    {
+      "file": "bad-short-control-escape.jsonl",
+      "sha256": "4a8bc3edfaa5dd82073882f28447a9749b405032384ae5c66ee99a0fff23b199"
+    }
+  ],
+  "originalProofSha256": "abd94bec594f22a793eeba971cbc74946cd97593eb5339634fa308ca44340371"
+}

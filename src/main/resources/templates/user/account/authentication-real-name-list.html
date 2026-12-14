@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <!--suppress ThymeleafVariablesResolveInspection -->
-<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
 <head>
     <!-- Required Meta Tags Always Come First -->
     <meta charset="utf-8">
@@ -173,6 +173,24 @@
             return (usePound ? "#" : "") + (g | (b << 8) | (r << 16)).toString(16)
         }
     </script>
+    <style>
+        /* Keep an empty table inside the phone viewport. Populated rows keep the scrollable seven-column layout. */
+        @media (max-width: 767.98px) {
+            #datatable:has(> tbody > tr > td.dataTables_empty) {
+                width: 100% !important;
+                min-width: 0;
+                table-layout: fixed;
+            }
+            #datatable:has(> tbody > tr > td.dataTables_empty) > thead {
+                display: none;
+            }
+            #datatable td.dataTables_empty {
+                padding-inline: 0;
+                white-space: normal;
+            }
+            #datatable td.dataTables_empty img { max-width: 100%; }
+        }
+    </style>
 </head>
 
 <body class="has-navbar-vertical-aside navbar-vertical-aside-show-xl   footer-offset">
@@ -495,11 +513,11 @@
 <!-- JS Front -->
 <script th:src="@{dashboard/assets/js/theme.min.js}"></script>
 <script th:src="@{common/layer/layer.js}"></script>
-<script th:src="@{common/util/reg.js}"></script>
+<script th:src="@{common/util/reg.js(v='53d9f98718d4db9d')}"></script>
 <script th:src="@{common/custom.js}"></script>
-<script th:src="@{common/custom_ceo.js(v='20260719-logout-fix')}"></script>
+<script th:src="@{common/custom_ceo.js(v='5d20baa3a39e2b21')}"></script>
 <script th:src="@{common/custom_cmo.js}"></script>
-<script th:src="@{common/custom_cto.js(v='20260624-free-package2')}"></script>
+<script th:src="@{common/custom_cto.js(v='0caf60a92d77e52c')}"></script>
 
 
 <!-- JS Plugins Init. -->
@@ -518,7 +536,7 @@
                 }
             },
             language: {
-                zeroRecords: `<div class="text-center p-4">
+                zeroRecords: `<div class="text-center p-4" role="status">
                               <img class="mb-3" src="dashboard/assets/svg/illustrations/oc-error.svg" alt="Image Description" style="width: 10rem;" data-hs-theme-appearance="default">
                               <img class="mb-3" src="dashboard/assets/svg/illustrations-light/oc-error.svg" alt="Image Description" style="width: 10rem;" data-hs-theme-appearance="dark">
                             <p class="mb-0">无数据</p>
@@ -737,6 +755,6 @@
 </script>
 
 <!-- End Style Switcher JS -->
+<div th:replace="common/common-dashboard::#agent"></div>
 </body>
 </html>
-<div th:replace="common/common-dashboard::#agent"></div>

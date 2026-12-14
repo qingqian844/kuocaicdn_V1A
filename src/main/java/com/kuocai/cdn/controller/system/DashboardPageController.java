@@ -1,6 +1,7 @@
 package com.kuocai.cdn.controller.system;
 
 import com.alibaba.fastjson.JSONArray;
+import com.kuocai.cdn.api.huawei.cdn.properties.HuaWeiCdn;
 import com.alibaba.fastjson.JSONObject;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.kuocai.cdn.constant.KuoCaiConstants;
@@ -31,7 +32,7 @@ import java.util.stream.Collectors;
  */
 @Slf4j
 @Controller
-@Scope(value = "session")
+@Scope(value = "request")
 public class DashboardPageController extends BaseController {
 
     @Autowired
@@ -61,7 +62,7 @@ public class DashboardPageController extends BaseController {
 
         map.put("announcement", announcement);
         map.put("countStatistics", countStatistics);
-        map.put("loginDevice", loginDevices.get(0));
+        map.put("loginDevice", loginDevices == null || loginDevices.isEmpty() ? null : loginDevices.get(0));
         return "user/dashboard";
     }
 
@@ -72,27 +73,27 @@ public class DashboardPageController extends BaseController {
         // 以下获取count的时候不进行唯一性的判断
         // 获取域名总数
         Long domainCount = cdnDomainService.countByWrapper(new QueryWrapper<>());
-        // 获取证书总数,这块业务重复了，可以统一放到service中
-        CertificateVo certificateVo = new CertificateVo();
-        JSONObject certificateInfo;
-        try {
-            certificateInfo = httpsCertificateService.queryCertificateInfosByPage(certificateVo);
-        } catch (BusinessException e) {
-            log.error("获取华为云证书信息失败，仪表盘将显示默认值", e);
-            certificateInfo = new JSONObject();
-            certificateInfo.put("https", new JSONArray());
-        }
-        // TODO 过滤出自己平台的加速域名
+        // Only domains managed here contribute to this counter. A new or self-hosted
+        // site with no Huawei credentials has no remote certificates to enumerate.
         JSONArray resultHttps = new JSONArray();
-        List<CdnDomain> cdnDomains = cdnDomainService.queryAll();
-        if (Assert.notEmpty(cdnDomains)) {
-
-            List<String> domainIds = cdnDomains.stream().map(CdnDomain::getDomainId).collect(Collectors.toList());
-            JSONArray https = (JSONArray) certificateInfo.get("https");
-            for (Object http : https) {
-                JSONObject httpObject = (JSONObject) http;
-                if (domainIds.contains(httpObject.get("domainId").toString())) {
-                    resultHttps.add(http);
+        if (domainCount != null && domainCount > 0L && Assert.notEmpty(HuaWeiCdn.ACCESS_KEY)
+                && Assert.notEmpty(HuaWeiCdn.SECRET_ACCESS_KEY)) {
+            List<CdnDomain> cdnDomains = cdnDomainService.queryAll();
+            if (Assert.notEmpty(cdnDomains)) {
+                java.util.Set<String> domainIds = cdnDomains.stream().map(CdnDomain::getDomainId)
+                        .filter(Assert::notEmpty).collect(Collectors.toSet());
+                if (!domainIds.isEmpty()) {
+                    try {
+                        JSONObject response = httpsCertificateService.queryCertificateInfosByPage(new CertificateVo());
+                        JSONArray entries = response == null ? null : response.getJSONArray("https");
+                        if (entries != null) for (Object item : entries) {
+                            if (item instanceof JSONObject && domainIds.contains(((JSONObject) item).getString("domainId"))) {
+                                resultHttps.add(item);
+                            }
+                        }
+                    } catch (BusinessException e) {
+                        log.error("获取华为云证书信息失败，仪表盘将显示默认值", e);
+                    }
                 }
             }
         }

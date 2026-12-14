@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <!--suppress ThymeleafVariablesResolveInspection -->
-<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
 <head>
     <!-- Required Meta Tags Always Come First -->
     <meta charset="utf-8">
@@ -206,14 +206,10 @@
                     <h1 class="page-header-title">实名认证 <i class="bi-person nav-icon"></i>
 
                     </h1>
-                    <div class="alert alert-soft-danger" role="alert"
-                         th:if="${loginUser.status == 'register_not_certified'}">
-                        <i class="bi bi-exclamation-diamond"></i> 根据相关法规和政策要求，必须完成账号实名认证才能使用相关功能。<br/>
-                        <i class="bi bi-exclamation-diamond"></i> 请尽快完成实名认证，否则可能会影响部分功能的使用。
+                    <div class="alert alert-soft-info mb-2" role="note"
+                         th:if="${loginUser.status == 'register_not_certified' and canSubmit}">
+                        添加域名前，请先完成实名认证。
                     </div>
-                    <!-- <div class="alert alert-soft-danger" role="alert">
-                        <i class="bi bi-exclamation-diamond"></i> 系统后台正在调整，自动实名认证程序暂不可用，预计7天左右(2024年10月25日0时)恢复，在此期间请您通过提交工单方式，以人工方式进行实名认证。
-                    </div> -->
                     <div class="alert alert-soft-success" role="alert"
                          th:if="${loginUser.status == 'certified'}">
                         <i class="bi bi-check-circle-fill"></i> 恭喜你，已成功通过认证！
@@ -234,15 +230,23 @@
                             <h4 class="card-header-title">身份认证
                             </h4>
                             <h5 class="text-muted">
-                                <span th:if="${loginUser.status == 1}" class="text-success">
+                                <span th:if="${loginUser.status == 'certified'}" class="text-success">
                                     [ <i class="bi bi-check-circle-fill"></i> 已认证 ]
                                 </span>
                             </h5>
                         </div>
                         <!-- End Header -->
-                        <!--                        <form id="certificationForm" method="get" action="alipay-authentication">-->
-                        <!-- Body -->
-                        <div class="card-body">
+                        <div class="card-body" id="personalUnavailable" role="status"
+                             th:if="${loginUser.status == 'register_not_certified' and canSubmit and faceCertificationReady != true}">
+                            <p class="mb-1 fw-semibold">个人认证服务暂不可用</p>
+                            <p class="mb-0 text-muted">如需个人认证，请联系网站管理员。请勿在工单中发送身份证照片或号码。</p>
+                        </div>
+                        <div class="card-body" id="identityPending" role="status"
+                             th:if="${loginUser.status == 'register_not_certified' and !canSubmit}">
+                            认证申请正在审核中，请在认证记录中查看进度。
+                        </div>
+                        <div class="card-body" id="identityDetails"
+                             th:if="${loginUser.status == 'certified' or (loginUser.status == 'register_not_certified' and canSubmit and faceCertificationReady == true)}">
                             <div class="row">
                                 <!-- Form -->
                                 <div class="row mb-4">
@@ -258,7 +262,7 @@
                                     </div>
                                     <div class="col-sm-9" th:if="${loginUser.status == 'certified'}">
                                         <input type="text" class="form-control"
-                                               th:value="${loginUser.getEncryptName()}" disabled
+                                               th:value="${loginUser.realName != null and #strings.length(loginUser.realName) > 1 ? loginUser.getEncryptName() : '已隐藏'}" disabled
                                                aria-label="">
                                     </div>
                                 </div>
@@ -278,7 +282,7 @@
                                     </div>
                                     <div class="col-sm-9" th:if="${loginUser.status == 'certified'}">
                                         <input type="text" class="form-control" maxlength="18"
-                                               th:value="${loginUser.getEncryptCardNum()}" disabled
+                                               th:value="${loginUser.idCardNum != null and #strings.length(loginUser.idCardNum) > 10 ? loginUser.getEncryptCardNum() : '已隐藏'}" disabled
                                                aria-label="">
                                     </div>
                                 </div>
@@ -286,7 +290,7 @@
 
                                 <!-- Form -->
                                 <div class="row mb-4" th:if="${loginUser.status == 'register_not_certified'}">
-                                    <label for="idCardNumLabel"
+                                    <label for="phoneLabel"
                                            class="col-sm-3 col-form-label form-label">手机号码</label>
 
                                     <div class="col-sm-9">
@@ -299,11 +303,10 @@
                                 <!-- End Form -->
 
                                 <!-- Form -->
-                                <div class="row mb-4" id="aliCode" style="display: none">
-                                    <label for="idCardNumLabel"
-                                           class="col-sm-3 col-form-label form-label">请使用手机支付宝扫码认证</label>
+                                <div class="row mb-4" id="aliCode" style="display: none" th:if="${loginUser.status == 'register_not_certified'}">
+                                    <div class="col-sm-3 col-form-label form-label" id="scanHelp">请使用手机支付宝扫码认证</div>
 
-                                    <div class="col-sm-9" id="qrCode">
+                                    <div class="col-sm-9" id="qrCode" aria-labelledby="scanHelp">
                                     </div>
                                 </div>
                                 <!-- End Form -->
@@ -327,16 +330,16 @@
                                     </div>
                                     <!-- End Col -->
 
-                                    <div class="col-sm" th:if="${loginUser.status == 'register_not_certified'}">
+                                    <div class="col-sm" th:if="${loginUser.status == 'register_not_certified' and faceCertificationReady == true}">
                                         <div class="d-grid" id="codeBtn">
-                                            <button onclick="getAuthCode()" class="btn btn-primary">支付宝认证</button>
+                                            <button type="button" onclick="getAuthCode()" class="btn btn-primary">支付宝认证</button>
                                         </div>
                                     </div>
                                     <!-- End Col -->
 
-                                    <div class="col-sm" style="display: none" id="faceVerifyDiv">
+                                    <div class="col-sm" style="display: none" id="faceVerifyDiv" th:if="${loginUser.status == 'register_not_certified' and faceCertificationReady == true}">
                                         <div class="d-grid">
-                                            <button onclick="faceVerify()" class="btn btn-primary">点击完成认证</button>
+                                            <button type="button" onclick="faceVerify()" class="btn btn-primary">点击完成认证</button>
                                         </div>
                                     </div>
                                     <!-- End Col -->
@@ -354,7 +357,6 @@
                                 </div>
                             </div>
                         </div>
-                        <!--                        </form>-->
                         <!-- End Body -->
                     </div>
                     <!-- End Card -->
@@ -393,9 +395,6 @@
 <script th:src="@{dashboard/assets/vendor/hs-navbar-vertical-aside/dist/hs-navbar-vertical-aside.min.js}"></script>
 <script th:src="@{dashboard/assets/vendor/hs-form-search/dist/hs-form-search.min.js}"></script>
 
-<script th:src="@{dashboard/assets/vendor/chart.js/dist/Chart.min.js}"></script>
-<script th:src="@{dashboard/assets/vendor/chartjs-chart-matrix/dist/chartjs-chart-matrix.min.js}"></script>
-<script th:src="@{dashboard/assets/vendor/chartjs-plugin-datalabels/dist/chartjs-plugin-datalabels.min.js}"></script>
 <script th:src="@{dashboard/assets/vendor/daterangepicker/moment.min.js}"></script>
 <script th:src="@{dashboard/assets/vendor/daterangepicker/daterangepicker.js}"></script>
 <script th:src="@{dashboard/assets/vendor/tom-select/dist/js/tom-select.complete.min.js}"></script>
@@ -405,15 +404,14 @@
 
 <!-- JS Front -->
 <script th:src="@{dashboard/assets/js/theme.min.js}"></script>
-<script th:src="@{dashboard/assets/js/hs.theme-appearance-charts.js}"></script>
 
 
 <script th:src="@{common/layer/layer.js}"></script>
-<script th:src="@{common/util/reg.js}"></script>
+<script th:src="@{common/util/reg.js(v='53d9f98718d4db9d')}"></script>
 <script th:src="@{common/custom.js}"></script>
-<script th:src="@{common/custom_ceo.js(v='20260719-logout-fix')}"></script>
+<script th:src="@{common/custom_ceo.js(v='5d20baa3a39e2b21')}"></script>
 <script th:src="@{common/custom_cmo.js}"></script>
-<script th:src="@{common/custom_cto.js(v='20260624-free-package2')}"></script>
+<script th:src="@{common/custom_cto.js(v='0caf60a92d77e52c')}"></script>
 
 
 <!-- JS Plugins Init. -->
@@ -431,10 +429,6 @@
             // INITIALIZATION OF BOOTSTRAP DROPDOWN
             // =======================================================
             HSBsDropdown.init()
-
-            // INITIALIZATION OF CHARTJS
-            // =======================================================
-            HSCore.components.HSChartJS.init('.js-chart')
 
             // INITIALIZATION OF SELECT
             // =======================================================
@@ -488,7 +482,6 @@
 </script>
 
 <!-- End Style Switcher JS -->
-</body>
-
-</html>
 <div th:replace="common/common-dashboard::#agent"></div>
+</body>
+</html>

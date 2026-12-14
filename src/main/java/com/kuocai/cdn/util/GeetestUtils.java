@@ -18,7 +18,7 @@ public class GeetestUtils {
     // public static final String r_verify = "^\\{\"captcha_id\":\"%s\",\"lot_number\":\"\\w+\",\"gen_time\":\"\\d+\",\"pass_token\":\"[\\w\\-\\+/=]+\",\"captcha_output\":\"[\\w\\-\\+/=]+\"\\}$";
     public static final String r_verify = "^\\{\"captcha_id\":\"%s\",\"lot_number\":\"[\\w\\-\\+/=]+\",\"gen_time\":\"\\d+\",\"pass_token\":\".+}$";
     private static final String captchaId = "949c66977e30cb2d8dd5643cf0bc6451";
-    private static final String captchaKey = "46df46cf405be811cdab239a865f7997";
+    private static final String captchaKey = "REDACTED_FOR_HANDOFF";
     private static final String api = "https://gcaptcha4.geetest.com";
 
     public static boolean validate(String verify) {

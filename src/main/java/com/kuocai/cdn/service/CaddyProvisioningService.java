@@ -8,6 +8,7 @@ import org.springframework.stereotype.Service;
 
 import javax.net.ssl.HttpsURLConnection;
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -22,6 +23,7 @@ public class CaddyProvisioningService {
     private final String upstream;
     private final String minioEndpoint;
     private final String minioBucket;
+    @Value("${installation.id:}") private String installationId = "";
 
     public CaddyProvisioningService(@Value("${caddy.admin-url:http://caddy:2019}") String adminUrl,
                                     @Value("${caddy.upstream:app:8000}") String upstream,
@@ -43,30 +45,91 @@ public class CaddyProvisioningService {
         post(adminUrl + "/load", "application/json", payload.toJSONString());
     }
 
+    // Correlate a managed proxy check to this process without exposing an instance identifier on every health request.
+    private static final java.util.concurrent.ConcurrentMap<String,String> pending =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    public static final String CHALLENGE = "X-Kuocai-Setup-Check";
+    public static final String ANSWER = "X-Kuocai-Setup-Reply";
+    private static final java.util.regex.Pattern UP = java.util.regex.Pattern.compile(
+            "[ \\r\\n\\t]*\\{[ \\r\\n\\t]*\"status\"[ \\r\\n\\t]*:[ \\r\\n\\t]*\"UP\"[ \\r\\n\\t]*\\}[ \\r\\n\\t]*");
+
+    /** Only the first request for an active local check receives a correlated answer. */
+    public static String respondToHealthCheck(String challenge) {
+        if (challenge == null || challenge.length() != 36) return null;
+        return pending.remove(challenge);
+    }
+
     public boolean waitForHttps(String domain, int timeoutSeconds) {
-        long deadline = System.currentTimeMillis() + timeoutSeconds * 1000L;
-        while (System.currentTimeMillis() < deadline) {
+        if (timeoutSeconds <= 0) return false;
+        long started = System.nanoTime(), limit = java.util.concurrent.TimeUnit.SECONDS.toNanos(timeoutSeconds);
+        while (!Thread.currentThread().isInterrupted()) {
+            long remaining = limit - (System.nanoTime() - started);
+            if (remaining <= 0) return false;
             try {
                 HttpsURLConnection connection = (HttpsURLConnection) new URL("https://" + domain + "/health").openConnection();
-                connection.setConnectTimeout(4000);
-                connection.setReadTimeout(4000);
-                connection.setInstanceFollowRedirects(false);
-                int code = connection.getResponseCode();
-                if (code > 0 && code < 500) {
-                    return true;
-                }
+                int timeout = (int) Math.min(4000L, Math.max(1L, remaining / 1000000L));
+                if (probe(connection, timeout) && System.nanoTime() - started < limit
+                        && !Thread.currentThread().isInterrupted()) return true;
             } catch (Exception ignored) {
-                // Certificate issuance and DNS propagation can take a short while.
+                // Issuance and DNS propagation may take several attempts. Never log proxy response bodies.
             }
             try {
-                Thread.sleep(2000L);
-            } catch (InterruptedException e) {
+                remaining = limit - (System.nanoTime() - started);
+                if (remaining <= 0) return false;
+                Thread.sleep(Math.min(2000L, Math.max(1L, remaining / 1000000L)));
+            } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
                 return false;
             }
         }
         return false;
     }
+
+    boolean probe(HttpsURLConnection connection, int timeout) throws java.io.IOException {
+        String challenge = java.util.UUID.randomUUID().toString();
+        String expected = java.util.UUID.randomUUID().toString();
+        try {
+            connection.setConnectTimeout(timeout);
+            connection.setReadTimeout(timeout);
+            connection.setInstanceFollowRedirects(false);
+            connection.setUseCaches(false);
+            connection.setRequestProperty("Accept", "application/json");
+            connection.setRequestProperty("Cache-Control", "no-store");
+            // A configured installation ID can represent several app instances behind one proxy.
+            if (installationId.isEmpty()) {
+                if (pending.putIfAbsent(challenge, expected) != null) return false;
+                connection.setRequestProperty(CHALLENGE, challenge);
+            }
+            if (connection.getResponseCode() != HttpURLConnection.HTTP_OK) return false;
+            String mime = connection.getContentType();
+            if (mime == null || !"application/json".equalsIgnoreCase(mime.split(";", 2)[0].trim())) return false;
+            if (installationId.isEmpty() && (!expected.equals(connection.getHeaderField(ANSWER))
+                    || pending.containsKey(challenge))) return false;
+            if (connection.getContentLengthLong() > 4096) return false;
+            return healthResponseMatches(connection.getHeaderField("X-Kuocai-Installation"), readHealth(connection.getInputStream()));
+        } finally {
+            pending.remove(challenge, expected);
+            connection.disconnect();
+        }
+    }
+
+    boolean healthResponseMatches(String remoteInstallationId, String body) {
+        return (installationId.isEmpty() || installationId.equals(remoteInstallationId))
+                && body != null && body.length() <= 4096 && UP.matcher(body).matches();
+    }
+
+    private String readHealth(InputStream input) throws java.io.IOException {
+        try (InputStream stream = input; ByteArrayOutputStream buffer = new ByteArrayOutputStream()) {
+            byte[] bytes = new byte[1024];
+            int count;
+            while ((count = stream.read(bytes)) != -1) {
+                if (buffer.size() + count > 4096) return "";
+                buffer.write(bytes, 0, count);
+            }
+            return new String(buffer.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
 
     String buildCaddyfile(String domain) {
         return "{\n"
@@ -96,6 +159,7 @@ public class CaddyProvisioningService {
         try {
             connection = (HttpURLConnection) new URL(target).openConnection();
             connection.setRequestMethod("POST");
+            connection.setInstanceFollowRedirects(false);
             connection.setConnectTimeout(5000);
             connection.setReadTimeout(15000);
             connection.setDoOutput(true);
@@ -106,15 +170,14 @@ public class CaddyProvisioningService {
                 output.write(bytes);
             }
             int status = connection.getResponseCode();
-            String response = read(status >= 400 ? connection.getErrorStream() : connection.getInputStream());
             if (status < 200 || status >= 300) {
-                throw new BusinessException("Caddy 配置失败，HTTP " + status + "：" + response);
+                throw new BusinessException("Caddy 配置未通过，HTTP " + status);
             }
-            return response;
+            return read(connection.getInputStream());
         } catch (BusinessException e) {
             throw e;
         } catch (Exception e) {
-            throw new BusinessException("无法连接 Caddy 管理接口：" + e.getMessage());
+            throw new BusinessException("无法确认 Caddy 配置，请核对代理服务状态");
         } finally {
             if (connection != null) {
                 connection.disconnect();

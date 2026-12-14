@@ -13,8 +13,9 @@ public class CdnPlatformFactory {
      * @return ICdnPlatformService
      */
     public static ICdnPlatformService getCdnPlatform(String route) {
+        if (com.kuocai.cdn.plugin.adapter.ProviderRegistry.isPlugin(route)) return com.kuocai.cdn.plugin.adapter.ProviderRegistry.current().operation(route);
         CdnOperationRoute cdnOperationRoute = CdnOperationRoute.convert(route);
         // 默认返回
-        return cdnOperationRoute.getServiceSupplier().get();
+        return com.kuocai.cdn.plugin.adapter.ProviderRegistry.guardNativeOperation(route,cdnOperationRoute.getServiceSupplier().get());
     }
 }

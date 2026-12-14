@@ -296,7 +296,7 @@ public class BsDomainOperationApi {
      *         }
      *     },
      *     "domains": "bs.kedaya.site",
-     *     "token": "72f922a47725dbeba9b521bb3ffd184a"
+     *     "token": "REDACTED_FOR_HANDOFF"
      * }
      * @throws BusinessException
      */

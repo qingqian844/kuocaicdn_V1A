@@ -62,6 +62,12 @@ public class MultiCdnDomainServiceImpl implements ICdnPlatformService {
         if (routePlan == null || Assert.isEmpty(routePlan.getTargets())) {
             throw new BusinessException("多 CDN 线路组未配置可用厂商");
         }
+        for (AreaRouteTargetVo target : routePlan.getTargets()) {
+            if (com.kuocai.cdn.plugin.adapter.ProviderRegistry.isPlugin(target.getRoute())
+                    && !"direct".equals(com.kuocai.cdn.plugin.adapter.ProviderRegistry.current().resolve(target.getRoute()).connectorKind)) {
+                throw new BusinessException("原生委派线路请使用其真实自建或上游线路配置多 CDN，以保留原生域名与计量归属");
+            }
+        }
         List<CreatedTarget> createdTargets = new ArrayList<>();
         try {
             for (AreaRouteTargetVo target : routePlan.getTargets()) {
@@ -128,10 +134,7 @@ public class MultiCdnDomainServiceImpl implements ICdnPlatformService {
         for (CreatedTarget item : createdTargets) {
             boolean isPrimary = item == primary;
             Long localDomainId = item.child.getId();
-            if (!isPrimary && localDomainId != null) {
-                cdnDomainService.deleteById(localDomainId);
-                localDomainId = null;
-            }
+            // Keep the real physical ID. Binding owner first persists its canonical generation/config link.
             mergeVendorCname(parent, item.child);
             bindings.add(CdnDomainRouteBinding.builder()
                     .route(item.target.getRoute())
@@ -145,6 +148,7 @@ public class MultiCdnDomainServiceImpl implements ICdnPlatformService {
                     .build());
         }
         parent.setRouteBindings(bindings);
+        bindingService.persistConsolidated(parent);
         return parent;
     }
 
@@ -167,6 +171,7 @@ public class MultiCdnDomainServiceImpl implements ICdnPlatformService {
     }
 
     public void forceCleanup(CdnDomain domain) {
+        com.kuocai.cdn.plugin.adapter.ProviderRetirement.prepare(domain.getId());
         if (domain == null || domain.getId() == null) {
             return;
         }
@@ -230,6 +235,7 @@ public class MultiCdnDomainServiceImpl implements ICdnPlatformService {
 
     @Override
     public void delete(CdnDomain domain) throws BusinessException {
+        com.kuocai.cdn.plugin.adapter.ProviderRetirement.prepare(domain.getId());
         List<CdnDomainRouteBinding> bindings = requireBindings(domain);
         fanOut(domain, "删除域名", ICdnPlatformService::delete);
         deleteDnsRecords(bindings);
@@ -299,7 +305,7 @@ public class MultiCdnDomainServiceImpl implements ICdnPlatformService {
 
     @Override
     public void httpsConfiguration(CdnDomain domain, DomainHttpsSettingVo config) throws BusinessException {
-        fanOut(domain, "HTTPS 配置", (platform, child) -> platform.httpsConfiguration(child, config));
+        fanOut(domain, "HTTPS 配置", (platform, child) -> platform.httpsConfiguration(child, cn.hutool.extra.spring.SpringUtil.getBean(com.kuocai.cdn.plugin.adapter.ProviderCertificateOwner.class).forChild(domain, child, config)));
     }
 
     @Override

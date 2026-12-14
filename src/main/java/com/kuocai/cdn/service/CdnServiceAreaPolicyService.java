@@ -88,7 +88,7 @@ public class CdnServiceAreaPolicyService {
         if (CdnRoute.SELF_HOSTED.getCode().equals(route)) {
             return true;
         }
-        if (!SupportedVendorUtils.allVendorCodes().contains(route)) {
+        if (!(SupportedVendorUtils.allVendorCodes().contains(route) || (com.kuocai.cdn.plugin.adapter.ProviderRegistry.isPlugin(route) && com.kuocai.cdn.plugin.adapter.ProviderRegistry.current().authorized(route)))) {
             return false;
         }
         if (MAINLAND.equals(serviceArea)) {
@@ -152,7 +152,7 @@ public class CdnServiceAreaPolicyService {
     }
 
     private boolean isConfigurableRoute(String route) {
-        return SupportedVendorUtils.allVendorCodes().contains(route)
+        return (SupportedVendorUtils.allVendorCodes().contains(route) || (com.kuocai.cdn.plugin.adapter.ProviderRegistry.isPlugin(route) && com.kuocai.cdn.plugin.adapter.ProviderRegistry.current().authorized(route)))
                 && !CdnRoute.MULTI_CDN.getCode().equals(route)
                 && !CdnRoute.SELF_HOSTED.getCode().equals(route);
     }

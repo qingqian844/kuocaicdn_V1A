@@ -297,31 +297,31 @@ public class DomainTask {
      */
     @Scheduled(cron = "0 */20 * * * ?")
     public void statisticalAdminData() throws InterruptedException {
-        String startTime = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd 00:00:00"));
-        String endTime = LocalDateTime.now().plusDays(1).format(DateTimeFormatter.ofPattern("yyyy-MM-dd 00:00:00"));
-        String type = "Resource";
-        List<SysUser> sysUsers = sysUserService.queryAllAdmins();
-        for (SysUser sysUser : sysUsers) {
+        // Skip the 30 s per-admin throttle entirely when there are no domains.
+        Long count = cdnDomainService.countByWrapper(new QueryWrapper<CdnDomain>());
+        if (count == null || count == 0) {
+            log.info("暂无域名，跳过管理员统计预热");
+            return;
+        }
+        List<SysUser> admins = sysUserService.queryAllAdmins();
+        if (Assert.isEmpty(admins)) return;
+        DateTime start = statisticsService.getTodayStart();
+        DateTime end = DateUtil.offsetDay(start, 1);
+        for (SysUser admin : admins) {
             Thread.sleep(30000);
-            taskExecutor.execute(() -> {
-                Long userId = sysUser.getId();
-                List<CdnDomain> cdnDomains = cdnDomainService.queryAll();
-                DateTime start = DateUtil.parse(startTime);
-                DateTime end = DateUtil.parse(endTime);
-                try {
-                    String key = String.format("Statistics:%d:%s:%s:%s->%s", userId, type, cdnDomains.hashCode(), start.getTime(), end.getTime());
-                    JedisUtil.delKey(key);
-                    statisticsService.mergeAllPlatForm(cdnDomains, start, end, type, userId);
-                } catch (Exception e) {
-                    String message = e.getMessage();
-                    if (message != null && message.startsWith("您没有权限操作域名:")) {
-                        String domainName = message.replace("您没有权限操作域名: ", "");
-                        CdnDomain cdnDomain = cdnDomainService.queryByDomainName(domainName);
-                        cdnDomainService.deleteById(cdnDomain.getId());
-                    }
-                }
-                log.info("统计并缓存用户数据，用户：{}", sysUser.getUserName());
-            });
+            taskExecutor.execute(() -> warmAdminStatistics(admin.getId(), start, end));
+        }
+    }
+
+    void warmAdminStatistics(Long userId, DateTime start, DateTime end) {
+        // The aggregation service owns the versioned cache key. A failed read never
+        // authorizes this worker to delete a domain named in an upstream error.
+        try {
+            List<CdnDomain> domains = cdnDomainService.queryAll();
+            if (Assert.isEmpty(domains)) return;
+            statisticsService.mergeAllPlatForm(domains, start, end, "Resource", userId);
+        } catch (Exception e) {
+            log.warn("管理员统计缓存预热失败，错误类型 {}", e.getClass().getSimpleName());
         }
     }
 

@@ -91,6 +91,34 @@ public class SelfHostedCdnService {
     private static final List<String> GROUP_COVERAGES = Arrays.asList(
             LEGACY_COVERAGE, "mainland", "overseas", "global");
 
+    private org.springframework.jdbc.core.JdbcTemplate applyResultJdbc;
+    private org.mybatis.spring.SqlSessionTemplate applyResultSessions;
+    private org.springframework.transaction.support.TransactionTemplate applyResultTransaction;
+
+    @Autowired(required=false)
+    public void setApplyResultTransaction(org.springframework.jdbc.core.JdbcTemplate jdbc,
+                                          org.mybatis.spring.SqlSessionTemplate sessions,
+                                          org.springframework.transaction.PlatformTransactionManager manager) {
+        this.applyResultJdbc = jdbc;
+        this.applyResultSessions = sessions;
+        this.applyResultTransaction = new org.springframework.transaction.support.TransactionTemplate(manager);
+        this.applyResultTransaction.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    }
+
+    private static final class ApplyIdentityRejected extends RuntimeException { }
+    private static final class ApplyOutcome {
+        final SelfHostedNode before;
+        final SelfHostedNode after;
+        ApplyOutcome(SelfHostedNode before, SelfHostedNode after) { this.before = before; this.after = after; }
+    }
+
+    private static QueryWrapper<SelfHostedNode> applyResultProjection(Long nodeId) {
+        return new QueryWrapper<SelfHostedNode>()
+                .select("id", "enabled", "status", "agent_version", "desired_config_version",
+                        "applied_config_version", "cache_storage_key", "cache_storage_writer",
+                        "cache_local_fallback", "last_error", "update_time")
+                .eq("id", nodeId);
+    }
     private final SelfHostedNodeDao nodeDao;
     private final SelfHostedNodeGroupDao groupDao;
     private final SelfHostedGroupNodeDao groupNodeDao;
@@ -101,6 +129,14 @@ public class SelfHostedCdnService {
     private final SelfHostedPortForwardDao portForwardDao;
     private final SecureRandom secureRandom = new SecureRandom();
     private SelfHostedNodeTelemetryService telemetryService;
+    private SshHostKeyTrustService sshHostKeyTrustService;
+    @Autowired public void setSshHostKeyTrustService(SshHostKeyTrustService value) { this.sshHostKeyTrustService = value; }
+    private NativeResourceGenerationService generations;
+    private SelfHostedSourceAssignmentService sourceAssignments;
+    private CdnDomainRouteBindingService sourceBindings;
+    @Autowired(required=false) public void setSourceBindings(CdnDomainRouteBindingService value){this.sourceBindings=value;}
+    @Autowired(required=false) public void setGenerations(NativeResourceGenerationService value){this.generations=value;}
+    @Autowired(required=false) public void setSourceAssignments(SelfHostedSourceAssignmentService value){this.sourceAssignments=value;}
 
     public SelfHostedCdnService(SelfHostedNodeDao nodeDao,
                                 SelfHostedNodeGroupDao groupDao,
@@ -143,8 +179,14 @@ public class SelfHostedCdnService {
 
     public List<JSONObject> listNodeViews() {
         List<JSONObject> result = new ArrayList<>();
-        for (SelfHostedNode node : listNodes()) {
-            result.add(toNodeView(node));
+        List<SelfHostedNode> nodes=listNodes();
+        if (nodes.isEmpty())return result;
+        java.util.Map<Long,String> operations=sshHostKeyTrustService==null ? java.util.Collections.emptyMap()
+                : sshHostKeyTrustService.operationSummary();
+        for (SelfHostedNode node : nodes) {
+            JSONObject view=toNodeView(node);
+            view.put("sshOperationState",operations.getOrDefault(node.getId(),"unknown"));
+            result.add(view);
         }
         return result;
     }
@@ -178,6 +220,7 @@ public class SelfHostedCdnService {
                 node.getCacheCleanupMinHits(), DEFAULT_CACHE_CLEANUP_MIN_HITS));
         item.put("detectedDisks", parseDetectedDisks(node.getDetectedDisksJson()));
         item.put("passwordConfigured", !Assert.isEmpty(node.getSshPasswordCipher()));
+        item.put("agentCredentialConfigured",node.getAgentTokenHash()!=null && !node.getAgentTokenHash().isEmpty());
         if (isPortForwardCompatibilityError(node.getLastError())) {
             item.put("portForwardWarning", portForwardCompatibilityWarning(node));
             item.remove("lastError");
@@ -249,6 +292,11 @@ public class SelfHostedCdnService {
     @Transactional(rollbackFor = Exception.class)
     public SelfHostedNode saveNode(SelfHostedNodeSaveRequest request) throws BusinessException {
         validateNode(request);
+        if (sshHostKeyTrustService == null) throw new BusinessException("SSH 信任组件不可用");
+        sshHostKeyTrustService.ensureReady();
+        if (request.getId() != null) {
+            sshHostKeyTrustService.beforeEndpointSave(request.getId(), request.getHost().trim(), normalizePort(request.getSshPort()));
+        }
         SelfHostedNode node = request.getId() == null ? null : nodeDao.selectById(request.getId());
         if (request.getId() != null && node == null) {
             throw new BusinessException("节点不存在");
@@ -332,8 +380,13 @@ public class SelfHostedCdnService {
         node.setUpdateTime(now);
         if (node.getId() == null) {
             nodeDao.insert(node);
+            sshHostKeyTrustService.registerNewNode(node.getId());
         } else {
             nodeDao.updateById(node);
+            int endpointRows = nodeDao.update(null, new UpdateWrapper<SelfHostedNode>()
+                    .eq("id", node.getId()).set("host", node.getHost()).set("ssh_port", node.getSshPort())
+                    .set("ssh_username", node.getSshUsername()).set("ssh_password_cipher", node.getSshPasswordCipher()));
+            if (endpointRows < 0 || endpointRows > 1) throw new BusinessException("节点地址更新失败");
         }
         if (storageKey != null && Integer.valueOf(1).equals(node.getCacheStorageWriter())) {
             nodeDao.update(null, new UpdateWrapper<SelfHostedNode>()
@@ -445,6 +498,8 @@ public class SelfHostedCdnService {
 
     @Transactional(rollbackFor = Exception.class)
     public void setNodeEnabled(Long id, boolean enabled) throws BusinessException {
+        if (sshHostKeyTrustService == null) throw new BusinessException("SSH 信任组件不可用");
+        sshHostKeyTrustService.beforeNodeStateChange(id);
         SelfHostedNode node = nodeDao.selectById(id);
         if (node == null) {
             throw new BusinessException("节点不存在");
@@ -460,6 +515,8 @@ public class SelfHostedCdnService {
 
     @Transactional(rollbackFor = Exception.class)
     public void deleteNode(Long id) throws BusinessException {
+        if (sshHostKeyTrustService == null) throw new BusinessException("SSH 信任组件不可用");
+        sshHostKeyTrustService.beforeDelete(id);
         SelfHostedNode node = nodeDao.selectById(id);
         if (node == null) {
             throw new BusinessException("节点不存在");
@@ -475,24 +532,12 @@ public class SelfHostedCdnService {
         bumpStorageMembers(node.getCacheStorageKey());
     }
 
-    public String issueAgentToken(Long nodeId) throws BusinessException {
-        SelfHostedNode node = nodeDao.selectById(nodeId);
-        if (node == null) {
-            throw new BusinessException("节点不存在");
-        }
+    public String issueAgentToken(Long nodeId,String operationToken) throws BusinessException {
+        if (sshHostKeyTrustService == null) throw new BusinessException("SSH 信任组件不可用");
         byte[] bytes = new byte[36];
         secureRandom.nextBytes(bytes);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-        int updated = nodeDao.update(null, new UpdateWrapper<SelfHostedNode>()
-                .eq("id", nodeId)
-                .ne("status", "installing")
-                .set("agent_token_hash", sha256(token))
-                .set("status", "installing")
-                .set("last_error", null)
-                .set("update_time", new Date()));
-        if (updated != 1) {
-            throw new BusinessException("该节点正在安装中，请等待当前安装任务完成");
-        }
+        sshHostKeyTrustService.claimInstallOwned(nodeId, operationToken, sha256(token));
         return token;
     }
 
@@ -513,60 +558,179 @@ public class SelfHostedCdnService {
         return node;
     }
 
-    public JSONObject heartbeat(SelfHostedNode node, SelfHostedHeartbeatRequest request) {
-        String previousStatus = node.getStatus();
-        String previousError = node.getLastError();
-        Long previousAppliedConfigVersion = node.getAppliedConfigVersion();
-        Date previousHeartbeat = node.getLastHeartbeat();
-        long previousRx = valueOrZero(node.getRxBytes());
-        long previousTx = valueOrZero(node.getTxBytes());
-        Date heartbeatAt = new Date();
-        long currentRx = valueOrZero(request.getRxBytes());
-        long currentTx = valueOrZero(request.getTxBytes());
+    private static QueryWrapper<SelfHostedNode> heartbeatProjection(Long nodeId) {
+        return new QueryWrapper<SelfHostedNode>().select("id", "enabled", "status", "last_error",
+                "last_heartbeat", "rx_bytes", "tx_bytes", "rx_rate_bps", "tx_rate_bps", "cache_bytes",
+                "cpu_usage", "memory_usage", "disk_usage", "agent_version", "detected_disks_json",
+                "desired_config_version", "applied_config_version", "cache_storage_key",
+                "cache_storage_writer", "cache_local_fallback", "update_time").eq("id", nodeId);
+    }
+
+    private static boolean heartbeatNumberEqual(java.math.BigDecimal a, java.math.BigDecimal b) {
+        return a == null ? b == null : b != null && a.compareTo(b) == 0;
+    }
+
+    private static boolean heartbeatHasSuccessfulHttpConfiguration(SelfHostedNode node) {
+        return node != null && (Assert.isEmpty(node.getLastError())
+                || isPortForwardCompatibilityError(node.getLastError()));
+    }
+
+    private static java.math.BigDecimal heartbeatStoredMetric(java.math.BigDecimal value, int scale) {
+        return value == null ? null : value.setScale(scale, java.math.RoundingMode.HALF_UP);
+    }
+
+    public static final class HeartbeatRejected extends RuntimeException {
+        private HeartbeatRejected() { super("节点认证失败或状态服务不可用"); }
+    }
+
+    public JSONObject heartbeat(SelfHostedNode authenticated, SelfHostedHeartbeatRequest request) {
+        try { return heartbeatChecked(authenticated, request); }
+        catch (ApplyIdentityRejected rejected) { throw new HeartbeatRejected(); }
+    }
+
+    private JSONObject heartbeatChecked(SelfHostedNode authenticated, SelfHostedHeartbeatRequest request) {
+        if (authenticated == null || authenticated.getId() == null || Assert.isEmpty(authenticated.getAgentTokenHash())
+                || request == null || applyResultJdbc == null || applyResultSessions == null || applyResultTransaction == null
+                || org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive())
+            throw new ApplyIdentityRejected();
+        ApplyOutcome outcome = applyResultTransaction.execute(tx -> {
+            javax.sql.DataSource source = applyResultJdbc.getDataSource();
+            org.springframework.transaction.PlatformTransactionManager manager = applyResultTransaction.getTransactionManager();
+            org.apache.ibatis.mapping.Environment environment = applyResultSessions.getSqlSessionFactory().getConfiguration().getEnvironment();
+            if (source == null || !(manager instanceof org.springframework.jdbc.datasource.DataSourceTransactionManager)
+                    || ((org.springframework.jdbc.datasource.DataSourceTransactionManager) manager).getDataSource() != source
+                    || environment == null || environment.getDataSource() != source
+                    || !(environment.getTransactionFactory() instanceof org.mybatis.spring.transaction.SpringManagedTransactionFactory)
+                    || !org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive())
+                throw new ApplyIdentityRejected();
+            java.sql.Connection connection = org.springframework.jdbc.datasource.DataSourceUtils.getConnection(source);
+            try {
+                if (!org.springframework.jdbc.datasource.DataSourceUtils.isConnectionTransactional(connection, source))
+                    throw new ApplyIdentityRejected();
+            } finally { org.springframework.jdbc.datasource.DataSourceUtils.releaseConnection(connection, source); }
+            java.util.List<String> hashes = applyResultJdbc.queryForList(
+                    "SELECT agent_token_hash FROM self_hosted_node WHERE id=? FOR UPDATE", String.class, authenticated.getId());
+            if (hashes.size() != 1 || Assert.isEmpty(hashes.get(0))
+                    || !MessageDigest.isEqual(authenticated.getAgentTokenHash().getBytes(StandardCharsets.UTF_8),
+                            hashes.get(0).getBytes(StandardCharsets.UTF_8))) throw new ApplyIdentityRejected();
+            SelfHostedNodeDao dao = applyResultSessions.getMapper(SelfHostedNodeDao.class);
+            SelfHostedNode before = dao.selectOne(heartbeatProjection(authenticated.getId()));
+            if (before == null || Integer.valueOf(0).equals(before.getEnabled())) throw new ApplyIdentityRejected();
+            int[] scales = applyResultJdbc.queryForObject(
+                    "SELECT cpu_usage,memory_usage,disk_usage FROM self_hosted_node WHERE id=?", (rs, row) -> {
+                        java.sql.ResultSetMetaData md = rs.getMetaData();
+                        int[] result = new int[3];
+                        for (int i = 1; i <= 3; i++) {
+                            int type = md.getColumnType(i), scale = md.getScale(i);
+                            if ((type != java.sql.Types.DECIMAL && type != java.sql.Types.NUMERIC) || scale < 0 || scale > 30)
+                                throw new IllegalStateException("心跳指标列类型不受支持");
+                            result[i - 1] = scale;
+                        }
+                        return result;
+                    }, before.getId());
+            if (scales == null) throw new IllegalStateException("心跳指标列元数据不可用");
+            Date now = new Date();
+            long rx = valueOrZero(request.getRxBytes()), txBytes = valueOrZero(request.getTxBytes());
+            long rxRate = calculateRate(valueOrZero(before.getRxBytes()), rx, before.getLastHeartbeat(), now);
+            long txRate = calculateRate(valueOrZero(before.getTxBytes()), txBytes, before.getLastHeartbeat(), now);
+            long cache = valueOrZero(request.getCacheBytes());
+            String reported = trim(request.getLastError());
+            String error = Assert.isEmpty(reported) && isPortForwardCompatibilityError(before.getLastError())
+                    && !isAgentVersionAtLeast(trim(request.getAgentVersion()), PORT_FORWARD_COMPATIBILITY_RESET_AGENT_VERSION)
+                    ? before.getLastError() : reported;
+            String status = Assert.isEmpty(error) || isPortForwardCompatibilityError(error) ? "online" : "degraded";
+            String agent = trim(request.getAgentVersion());
+            Long version = request.getAppliedConfigVersion() == null ? before.getAppliedConfigVersion() : request.getAppliedConfigVersion();
+            Integer fallback = isNginxCachePermissionError(reported) ? Integer.valueOf(1) : before.getCacheLocalFallback();
+            String disks = request.getDisks() == null ? before.getDetectedDisksJson()
+                    : normalizeDetectedDisks(request.getDisks()).toJSONString();
+            UpdateWrapper<SelfHostedNode> update = new UpdateWrapper<SelfHostedNode>().eq("id", before.getId())
+                    .set("status", status).set("last_heartbeat", now).set(agent != null, "agent_version", agent)
+                    .set(request.getAppliedConfigVersion() != null, "applied_config_version", version)
+                    .set(request.getCpuUsage() != null, "cpu_usage", request.getCpuUsage())
+                    .set(request.getMemoryUsage() != null, "memory_usage", request.getMemoryUsage())
+                    .set(request.getDiskUsage() != null, "disk_usage", request.getDiskUsage())
+                    .set("rx_bytes", rx).set("tx_bytes", txBytes).set("rx_rate_bps", rxRate).set("tx_rate_bps", txRate)
+                    .set("cache_bytes", cache).set(request.getDisks() != null, "detected_disks_json", disks)
+                    .set(isNginxCachePermissionError(reported), "cache_local_fallback", 1)
+                    .set(error != null, "last_error", error).set("update_time", now);
+            int count = dao.update(null, update);
+            if (count < 0 || count > 1) throw new IllegalStateException("心跳更新行数异常");
+            applyResultSessions.clearCache();
+            SelfHostedNode after = dao.selectOne(heartbeatProjection(authenticated.getId()));
+            if (after == null || after.getLastHeartbeat() == null || after.getUpdateTime() == null
+                    || Math.abs(after.getLastHeartbeat().getTime() - now.getTime()) >= 1000L
+                    || Math.abs(after.getUpdateTime().getTime() - now.getTime()) >= 1000L
+                    || !java.util.Objects.equals(after.getStatus(), status)
+                    || !java.util.Objects.equals(after.getAgentVersion(), agent == null ? before.getAgentVersion() : agent)
+                    || !java.util.Objects.equals(after.getAppliedConfigVersion(), version)
+                    || !java.util.Objects.equals(after.getLastError(), error == null ? before.getLastError() : error)
+                    || !java.util.Objects.equals(after.getCacheLocalFallback(), fallback)
+                    || !java.util.Objects.equals(after.getDetectedDisksJson(), disks)
+                    || !java.util.Objects.equals(after.getRxBytes(), rx) || !java.util.Objects.equals(after.getTxBytes(), txBytes)
+                    || !java.util.Objects.equals(after.getRxRateBps(), rxRate) || !java.util.Objects.equals(after.getTxRateBps(), txRate)
+                    || !java.util.Objects.equals(after.getCacheBytes(), cache)
+                    || !heartbeatNumberEqual(after.getCpuUsage(), request.getCpuUsage() == null ? before.getCpuUsage() : heartbeatStoredMetric(request.getCpuUsage(), scales[0]))
+                    || !heartbeatNumberEqual(after.getMemoryUsage(), request.getMemoryUsage() == null ? before.getMemoryUsage() : heartbeatStoredMetric(request.getMemoryUsage(), scales[1]))
+                    || !heartbeatNumberEqual(after.getDiskUsage(), request.getDiskUsage() == null ? before.getDiskUsage() : heartbeatStoredMetric(request.getDiskUsage(), scales[2])))
+                throw new IllegalStateException("心跳写入结果不一致");
+            return new ApplyOutcome(before, after);
+        });
+        if (outcome == null) throw new IllegalStateException("心跳事务结果未知");
+        SelfHostedNode before = outcome.before, after = outcome.after;
+        if (!java.util.Objects.equals(before.getStatus(), after.getStatus())) bumpStorageMembers(after.getCacheStorageKey());
+        // Preserve the old telemetry contract: missing metrics remain missing in the
+        // event even though MyBatis' non-null update strategy retains database values.
+        SelfHostedNode telemetry = new SelfHostedNode();
+        telemetry.setId(after.getId()); telemetry.setLastHeartbeat(after.getLastHeartbeat());
+        telemetry.setStatus(after.getStatus()); telemetry.setCpuUsage(request.getCpuUsage());
+        telemetry.setMemoryUsage(request.getMemoryUsage()); telemetry.setDiskUsage(request.getDiskUsage());
+        telemetry.setRxBytes(after.getRxBytes()); telemetry.setTxBytes(after.getTxBytes());
+        telemetry.setRxRateBps(after.getRxRateBps()); telemetry.setTxRateBps(after.getTxRateBps());
+        telemetry.setCacheBytes(after.getCacheBytes()); telemetry.setDesiredConfigVersion(after.getDesiredConfigVersion());
+        telemetry.setAppliedConfigVersion(after.getAppliedConfigVersion());
         String reportedError = trim(request.getLastError());
-        if (isNginxCachePermissionError(reportedError)) {
-            node.setCacheLocalFallback(1);
-        }
-        boolean upgradedAgentCanRetryPortForward = isAgentVersionAtLeast(
-                trim(request.getAgentVersion()), PORT_FORWARD_COMPATIBILITY_RESET_AGENT_VERSION);
-        String effectiveError = Assert.isEmpty(reportedError)
-                && isPortForwardCompatibilityError(previousError)
-                && !upgradedAgentCanRetryPortForward ? previousError : reportedError;
-        node.setStatus(Assert.isEmpty(effectiveError) || isPortForwardCompatibilityError(effectiveError)
-                ? "online" : "degraded");
-        node.setLastHeartbeat(heartbeatAt);
-        node.setAgentVersion(trim(request.getAgentVersion()));
-        node.setAppliedConfigVersion(request.getAppliedConfigVersion() == null ? node.getAppliedConfigVersion() : request.getAppliedConfigVersion());
-        node.setCpuUsage(request.getCpuUsage());
-        node.setMemoryUsage(request.getMemoryUsage());
-        node.setDiskUsage(request.getDiskUsage());
-        node.setRxBytes(currentRx);
-        node.setTxBytes(currentTx);
-        node.setRxRateBps(calculateRate(previousRx, currentRx, previousHeartbeat, heartbeatAt));
-        node.setTxRateBps(calculateRate(previousTx, currentTx, previousHeartbeat, heartbeatAt));
-        node.setCacheBytes(valueOrZero(request.getCacheBytes()));
-        if (request.getDisks() != null) {
-            node.setDetectedDisksJson(normalizeDetectedDisks(request.getDisks()).toJSONString());
-        }
-        node.setLastError(effectiveError);
-        node.setUpdateTime(heartbeatAt);
-        nodeDao.updateById(node);
-        if (!java.util.Objects.equals(previousStatus, node.getStatus())) {
-            bumpStorageMembers(node.getCacheStorageKey());
-        }
-        recordHeartbeatSafely(node, previousStatus, previousError);
-        boolean configCurrent = isNodeConfigCurrent(node);
+        telemetry.setLastError(Assert.isEmpty(reportedError) && isPortForwardCompatibilityError(before.getLastError())
+                && !isAgentVersionAtLeast(trim(request.getAgentVersion()), PORT_FORWARD_COMPATIBILITY_RESET_AGENT_VERSION)
+                ? before.getLastError() : reportedError);
+        recordHeartbeatSafely(telemetry, before.getStatus(), before.getLastError());
+        applyResultSessions.clearCache();
+        SelfHostedNode current = applyResultSessions.getMapper(SelfHostedNodeDao.class).selectOne(heartbeatProjection(after.getId()));
+        if (current == null || Integer.valueOf(0).equals(current.getEnabled())) throw new ApplyIdentityRejected();
+        // The old MyBatis NOT_NULL update keeps a previous DB error when this
+        // report clears it; use the report for reconciliation only while the
+        // re-read still matches this heartbeat's own status snapshot.
+        boolean sameHeartbeat = java.util.Objects.equals(current.getLastHeartbeat(), after.getLastHeartbeat())
+                && java.util.Objects.equals(current.getStatus(), after.getStatus())
+                && java.util.Objects.equals(current.getLastError(), after.getLastError())
+                && java.util.Objects.equals(current.getAppliedConfigVersion(), after.getAppliedConfigVersion());
+        if (sameHeartbeat && telemetry.getLastError() == null && after.getLastError() != null)
+            current.setLastError(null);
+        boolean configCurrent = isNodeConfigCurrent(current);
         if (configCurrent) {
-            reconcileAppliedDomains(node);
-            if (!safeEquals(previousAppliedConfigVersion, node.getAppliedConfigVersion())) {
-                bumpSharedCacheFollowers(node);
-            }
+            if (sameHeartbeat || heartbeatHasSuccessfulHttpConfiguration(current)) reconcileAppliedDomains(current);
+            if (!safeEquals(before.getAppliedConfigVersion(), current.getAppliedConfigVersion())) bumpSharedCacheFollowers(current);
         }
+        authenticated.setStatus(after.getStatus());
+        authenticated.setLastError(telemetry.getLastError());
+        authenticated.setLastHeartbeat(after.getLastHeartbeat());
+        authenticated.setAgentVersion(trim(request.getAgentVersion()));
+        authenticated.setCpuUsage(request.getCpuUsage());
+        authenticated.setMemoryUsage(request.getMemoryUsage());
+        authenticated.setDiskUsage(request.getDiskUsage());
+        authenticated.setRxBytes(after.getRxBytes()); authenticated.setTxBytes(after.getTxBytes());
+        authenticated.setRxRateBps(after.getRxRateBps()); authenticated.setTxRateBps(after.getTxRateBps());
+        authenticated.setCacheBytes(after.getCacheBytes());
+        authenticated.setDetectedDisksJson(after.getDetectedDisksJson());
+        authenticated.setCacheLocalFallback(after.getCacheLocalFallback());
+        authenticated.setUpdateTime(after.getUpdateTime());
+        authenticated.setAppliedConfigVersion(after.getAppliedConfigVersion());
+        authenticated.setDesiredConfigVersion(current.getDesiredConfigVersion());
         JSONObject response = new JSONObject();
-        response.put("desiredConfigVersion", node.getDesiredConfigVersion());
+        response.put("desiredConfigVersion", current.getDesiredConfigVersion());
         response.put("configChanged", !configCurrent);
         response.put("heartbeatIntervalSeconds", 30);
-        response.put("cacheJobs", configCurrent ? pendingCacheJobs(node.getId()) : new JSONArray());
+        response.put("cacheJobs", configCurrent ? pendingCacheJobs(current.getId()) : new JSONArray());
         return response;
     }
 
@@ -644,6 +808,7 @@ public class SelfHostedCdnService {
                 node.getCacheCleanupAgeDays(), DEFAULT_CACHE_CLEANUP_AGE_DAYS));
         cachePolicy.put("cleanupMinHits", valueOrDefault(
                 node.getCacheCleanupMinHits(), DEFAULT_CACHE_CLEANUP_MIN_HITS));
+        cachePolicy.put("bodyIoMeasurementEnabled", sourceAssignments!=null&&(sourceAssignments.enabled()||sourceAssignments.hasAssignmentsForNode(node.getId())));
         result.put("cachePolicy", cachePolicy);
         JSONArray domains = new JSONArray();
         for (SelfHostedGroupNode relation : relations) {
@@ -651,9 +816,9 @@ public class SelfHostedCdnService {
                     new QueryWrapper<SelfHostedDomainConfig>().eq("node_group_id", relation.getGroupId())
                             .in("status", "enabled", "icp_blocked"));
             for (SelfHostedDomainConfig config : configs) {
-                CdnDomain domain = cdnDomainDao.selectById(config.getCdnDomainId());
+                CdnDomain domain = sourceParentForConfig(config);
                 boolean icpBlocked = "icp_blocked".equals(config.getStatus());
-                if (domain == null || !CdnRoute.isSelfHosted(domain.getRoute())
+                if (domain == null
                         || ("offline".equals(domain.getDomainStatus()) && !icpBlocked)) {
                     continue;
                 }
@@ -674,6 +839,7 @@ public class SelfHostedCdnService {
                             ? "{}" : config.getHttpsConfigJson());
                     item.put("certificate", decryptSecret(config.getCertificateCipher(), "certificate"));
                     item.put("privateKey", decryptSecret(config.getPrivateKeyCipher(), "privateKey"));
+                    attachSourceMeasurement(node,domain,config,item);
                     domains.add(item);
                     continue;
                 }
@@ -711,10 +877,12 @@ public class SelfHostedCdnService {
                 item.put("accessConfigJson", readAccessConfig(config).toJSONString());
                 item.put("certificate", decryptSecret(config.getCertificateCipher(), "certificate"));
                 item.put("privateKey", decryptSecret(config.getPrivateKeyCipher(), "privateKey"));
+                attachSourceMeasurement(node,domain,config,item);
                 domains.add(item);
             }
         }
         result.put("domains", domains);
+        if(sourceAssignments!=null)result.put("sourceRetirements",sourceAssignments.retirementCommands(node));
         JSONArray availablePortForwards = new JSONArray();
         Set<Long> processedPortForwardIds = new LinkedHashSet<>();
         for (SelfHostedGroupNode relation : relations) {
@@ -745,6 +913,14 @@ public class SelfHostedCdnService {
         result.put("portForwards", portForwards);
         return result;
     }
+
+    private CdnDomain sourceParentForConfig(SelfHostedDomainConfig config){
+        Long linked=generations==null?null:generations.currentParentForNativeConfig(config.getId());CdnDomain parent=cdnDomainDao.selectById(linked==null?config.getCdnDomainId():linked);if(parent==null)return null;if(CdnRoute.isSelfHosted(parent.getRoute()))return parent;
+        if(!"multi_cdn".equals(parent.getRoute())||generations==null||sourceBindings==null)return null;com.kuocai.cdn.service.usage.NativeResourceIdentity identity=generations.requireNativeIdentity(config.getCdnDomainId());if(!identity.proven()||identity.sourceKind!=com.kuocai.cdn.service.usage.NativeResourceIdentity.SourceKind.SELF_HOSTED||!config.getId().equals(identity.nativeConfigId)||!parent.getUserId().equals(identity.userId))return null;int matches=0;
+        for(com.kuocai.cdn.entity.CdnDomainRouteBinding binding:sourceBindings.listActiveByDomainId(parent.getId()))if(config.getCdnDomainId().equals(binding.getLocalDomainId())&&identity.nativeRoute.equals(binding.getRoute())&&parent.getUserId().equals(binding.getUserId())&&parent.getDomainName().equals(binding.getDomainName())){com.kuocai.cdn.service.usage.NativeResourceIdentity bound=generations.requireBindingIdentity(parent.getId(),binding.getId());if(identity.generationId.equals(bound.generationId))matches++;}return matches==1?parent:null;
+    }
+
+    private void attachSourceMeasurement(SelfHostedNode node,CdnDomain domain,SelfHostedDomainConfig config,JSONObject item){if(sourceAssignments==null)return;JSONObject source=sourceAssignments.assignmentForConfig(node,domain,config,item);if(source!=null)item.put("sourceMeasurement",source);}
 
     private SharedCacheRole sharedCacheRole(SelfHostedNode node) {
         String storageKey = normalizeStoredCacheStorageKey(node == null ? null : node.getCacheStorageKey());
@@ -819,6 +995,9 @@ public class SelfHostedCdnService {
     private void configureSharedCacheRelay(JSONObject item, String domainName, SharedCacheRole role) {
         item.put("originType", "ipaddr");
         item.put("originAddress", role.leaderHost);
+        JSONArray sourceCachePeers=new JSONArray();String sourcePeerHost=role.leaderHost;
+        if(sourcePeerHost!=null&&sourcePeerHost.contains(":")&&!sourcePeerHost.startsWith("["))sourcePeerHost="["+sourcePeerHost+"]";
+        sourceCachePeers.add(sourcePeerHost+":80");item.put("sourceCachePeerEndpoints",sourceCachePeers);
         // Every writer has an HTTP virtual host, including domains whose actual origin is HTTPS.
         // The writer remains responsible for applying the configured origin protocol. Keeping
         // peer traffic on HTTP also supports domains that have not enabled HTTPS at the edge.
@@ -871,52 +1050,97 @@ public class SelfHostedCdnService {
         }
     }
 
-    public void applyResult(SelfHostedNode node, SelfHostedApplyResultRequest request) {
-        String previousStatus = node.getStatus();
-        String previousError = node.getLastError();
-        Long previousAppliedConfigVersion = node.getAppliedConfigVersion();
-        if (Boolean.TRUE.equals(request.getSuccess())) {
-            String warning = trim(request.getError());
-            String retainedWarning = isPortForwardCompatibilityError(previousError)
-                    && hasEnabledPortForwards(node.getId())
-                    && !isAgentVersionAtLeast(trim(node.getAgentVersion()),
-                    PORT_FORWARD_COMPATIBILITY_RESET_AGENT_VERSION) ? previousError : null;
-            if (Assert.isEmpty(warning)) {
-                warning = retainedWarning;
-            }
-            String status = Assert.isEmpty(warning) || isPortForwardCompatibilityError(warning)
-                    ? "online" : "degraded";
-            node.setAppliedConfigVersion(request.getVersion());
-            node.setStatus(status);
-            node.setLastError(warning);
-            node.setUpdateTime(new Date());
-            nodeDao.update(null, new UpdateWrapper<SelfHostedNode>()
-                    .eq("id", node.getId())
-                    .set("applied_config_version", request.getVersion())
-                    .set("status", status)
-                    .set("last_error", warning)
-                    .set("update_time", node.getUpdateTime()));
-        } else {
-            String error = trim(request.getError());
-            node.setStatus(isPortForwardCompatibilityError(error) ? "online" : "degraded");
-            node.setLastError(error);
-            if (isNginxCachePermissionError(error)) {
-                node.setCacheLocalFallback(1);
-            }
-            node.setUpdateTime(new Date());
-            nodeDao.updateById(node);
+    public void applyResult(SelfHostedNode authenticated, SelfHostedApplyResultRequest request) throws BusinessException {
+        if (authenticated == null || authenticated.getId() == null || Assert.isEmpty(authenticated.getAgentTokenHash()))
+            throw new BusinessException("节点认证失败");
+        if (applyResultJdbc == null || applyResultSessions == null || applyResultTransaction == null)
+            throw new BusinessException("节点状态服务暂不可用");
+        java.util.Objects.requireNonNull(request);
+        final ApplyOutcome outcome;
+        try {
+            outcome = applyResultTransaction.execute(tx -> {
+                javax.sql.DataSource source = applyResultJdbc.getDataSource();
+                org.springframework.transaction.PlatformTransactionManager manager = applyResultTransaction.getTransactionManager();
+                org.apache.ibatis.mapping.Environment environment = applyResultSessions.getSqlSessionFactory().getConfiguration().getEnvironment();
+                if (source == null || !(manager instanceof org.springframework.jdbc.datasource.DataSourceTransactionManager)
+                        || ((org.springframework.jdbc.datasource.DataSourceTransactionManager) manager).getDataSource() != source
+                        || environment == null || environment.getDataSource() != source
+                        || !(environment.getTransactionFactory() instanceof org.mybatis.spring.transaction.SpringManagedTransactionFactory)
+                        || !org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive())
+                    throw new ApplyIdentityRejected();
+                java.sql.Connection connection = org.springframework.jdbc.datasource.DataSourceUtils.getConnection(source);
+                try {
+                    if (!org.springframework.jdbc.datasource.DataSourceUtils.isConnectionTransactional(connection, source))
+                        throw new ApplyIdentityRejected();
+                } finally {
+                    org.springframework.jdbc.datasource.DataSourceUtils.releaseConnection(connection, source);
+                }
+                java.util.List<String> hashes = applyResultJdbc.queryForList(
+                        "SELECT agent_token_hash FROM self_hosted_node WHERE id=? FOR UPDATE", String.class, authenticated.getId());
+                if (hashes.size() != 1 || Assert.isEmpty(hashes.get(0))
+                        || !MessageDigest.isEqual(authenticated.getAgentTokenHash().getBytes(StandardCharsets.UTF_8),
+                                hashes.get(0).getBytes(StandardCharsets.UTF_8))) throw new ApplyIdentityRejected();
+                SelfHostedNodeDao lockedDao = applyResultSessions.getMapper(SelfHostedNodeDao.class);
+                SelfHostedNode before = lockedDao.selectOne(applyResultProjection(authenticated.getId()));
+                if (before == null || Integer.valueOf(0).equals(before.getEnabled())) throw new ApplyIdentityRejected();
+                UpdateWrapper<SelfHostedNode> update = new UpdateWrapper<SelfHostedNode>().eq("id", before.getId());
+                String expectedStatus;
+                String expectedError;
+                Long expectedVersion = before.getAppliedConfigVersion();
+                Integer expectedFallback = before.getCacheLocalFallback();
+                if (Boolean.TRUE.equals(request.getSuccess())) {
+                    String warning = trim(request.getError());
+                    String retainedWarning = isPortForwardCompatibilityError(before.getLastError())
+                            && hasEnabledPortForwards(before.getId())
+                            && !isAgentVersionAtLeast(trim(before.getAgentVersion()),
+                            PORT_FORWARD_COMPATIBILITY_RESET_AGENT_VERSION) ? before.getLastError() : null;
+                    if (Assert.isEmpty(warning)) warning = retainedWarning;
+                    expectedStatus = Assert.isEmpty(warning) || isPortForwardCompatibilityError(warning) ? "online" : "degraded";
+                    expectedError = warning;
+                    expectedVersion = request.getVersion();
+                    update.set("applied_config_version", expectedVersion).set("status", expectedStatus)
+                            .set("last_error", expectedError).set("update_time", new Date());
+                } else {
+                    String error = trim(request.getError());
+                    expectedStatus = isPortForwardCompatibilityError(error) ? "online" : "degraded";
+                    expectedError = error == null ? before.getLastError() : error;
+                    boolean fallback = isNginxCachePermissionError(error);
+                    if (fallback) expectedFallback = 1;
+                    update.set("status", expectedStatus).set(error != null, "last_error", error)
+                            .set(fallback, "cache_local_fallback", 1).set("update_time", new Date());
+                }
+                int updated = lockedDao.update(null, update);
+                if (updated < 0 || updated > 1) throw new IllegalStateException("节点状态更新行数异常");
+                applyResultSessions.clearCache();
+                SelfHostedNode after = lockedDao.selectOne(applyResultProjection(authenticated.getId()));
+                if (after == null || !java.util.Objects.equals(after.getStatus(), expectedStatus)
+                        || !java.util.Objects.equals(after.getLastError(), expectedError)
+                        || !java.util.Objects.equals(after.getAppliedConfigVersion(), expectedVersion)
+                        || !java.util.Objects.equals(after.getCacheLocalFallback(), expectedFallback))
+                    throw new IllegalStateException("节点状态写入结果不一致");
+                return new ApplyOutcome(before, after);
+            });
+        } catch (ApplyIdentityRejected e) { throw new BusinessException("节点认证失败或状态服务不可用"); }
+        if (outcome == null) throw new BusinessException("节点状态事务结果未知");
+        SelfHostedNode before = outcome.before;
+        SelfHostedNode after = outcome.after;
+        authenticated.setAppliedConfigVersion(after.getAppliedConfigVersion());
+        authenticated.setStatus(after.getStatus());
+        authenticated.setLastError(after.getLastError());
+        authenticated.setCacheLocalFallback(after.getCacheLocalFallback());
+        authenticated.setUpdateTime(after.getUpdateTime());
+        if (!java.util.Objects.equals(before.getStatus(), after.getStatus())
+                || !java.util.Objects.equals(before.getLastError(), after.getLastError())) {
+            recordStatusEventSafely(after.getId(), after.getStatus(), after.getLastError());
         }
-        if (!java.util.Objects.equals(previousStatus, node.getStatus())
-                || !java.util.Objects.equals(previousError, node.getLastError())) {
-            recordStatusEventSafely(node.getId(), node.getStatus(), node.getLastError());
-        }
-        if (Boolean.TRUE.equals(request.getSuccess()) && isNodeConfigCurrent(node)) {
-            reconcileAppliedDomains(node);
-            if (!safeEquals(previousAppliedConfigVersion, node.getAppliedConfigVersion())) {
-                bumpSharedCacheFollowers(node);
+        if (Boolean.TRUE.equals(request.getSuccess()) && isNodeConfigCurrent(after)) {
+            reconcileAppliedDomains(after);
+            if (!safeEquals(before.getAppliedConfigVersion(), after.getAppliedConfigVersion())) {
+                bumpSharedCacheFollowers(after);
             }
         }
     }
+
 
     public boolean isDomainConfigurationApplied(Long cdnDomainId) throws BusinessException {
         SelfHostedDomainConfig config = getDomainConfig(cdnDomainId);
@@ -977,11 +1201,28 @@ public class SelfHostedCdnService {
                 .ne("status", "offline"));
         Set<String> affectedStorageKeys = new LinkedHashSet<>();
         for (SelfHostedNode node : staleNodes) {
-            node.setStatus("offline");
-            node.setRxRateBps(0L);
-            node.setTxRateBps(0L);
-            node.setUpdateTime(new Date());
-            nodeDao.updateById(node);
+            UpdateWrapper<SelfHostedNode> current = new UpdateWrapper<SelfHostedNode>()
+                    .eq("id", node.getId()).eq("enabled", 1)
+                    .lt("last_heartbeat", cutoff).ne("status", "offline")
+                    .eq("status", node.getStatus());
+            if (node.getCreateTime() == null) {
+                current.isNull("create_time");
+            } else {
+                current.eq("create_time", node.getCreateTime());
+            }
+            if (node.getCacheStorageKey() == null) {
+                current.isNull("cache_storage_key");
+            } else {
+                current.eq("cache_storage_key", node.getCacheStorageKey());
+            }
+            int updated = nodeDao.update(null, current.set("status", "offline")
+                    .set("rx_rate_bps", 0L).set("tx_rate_bps", 0L).set("update_time", new Date()));
+            if (updated == 0) {
+                continue;
+            }
+            if (updated != 1) {
+                throw new IllegalStateException("节点离线状态更新行数异常");
+            }
             recordStatusEventSafely(node.getId(), "offline", node.getLastError());
             String storageKey = normalizeStoredCacheStorageKey(node.getCacheStorageKey());
             if (storageKey != null) {
@@ -999,9 +1240,15 @@ public class SelfHostedCdnService {
         }
     }
 
+    @Transactional(rollbackFor=Exception.class)
     public SelfHostedDomainConfig createDomainConfig(CdnDomain domain, String originType, String originAddress,
                                                       String originProtocol, Integer httpPort, Integer httpsPort,
                                                       String originHost) throws BusinessException {
+        return createDomainConfig(domain,originType,originAddress,originProtocol,httpPort,httpsPort,originHost,null);
+    }
+
+    @Transactional(rollbackFor=Exception.class)
+    public SelfHostedDomainConfig createDomainConfig(CdnDomain domain,String originType,String originAddress,String originProtocol,Integer httpPort,Integer httpsPort,String originHost,NativeResourceGenerationService.Creation creation) throws BusinessException {
         originAddress = SelfHostedOriginValidator.validateAndNormalize(originType, originAddress, "主源站");
         SelfHostedNodeGroup group = defaultGroup(domain.getRoute());
         requireActiveNode(group.getId());
@@ -1020,6 +1267,7 @@ public class SelfHostedCdnService {
                 .httpsEnabled(0).forceRedirect("off").desiredConfigVersion(1L)
                 .status("enabled").createTime(now).updateTime(now).build();
         domainConfigDao.insert(config);
+        if(creation!=null){if(generations==null)throw new IllegalStateException("NATIVE_GENERATION_SERVICE_REQUIRED");generations.commitCreation(creation,domain.getId());if(sourceAssignments!=null)sourceAssignments.onConfigCreated(domain,config);}
         bumpGroupVersion(group.getId());
         return config;
     }
@@ -1170,13 +1418,31 @@ public class SelfHostedCdnService {
         updateDomainConfig(config);
     }
 
+    @Transactional(rollbackFor=Exception.class)
     public void deleteDomainConfig(Long cdnDomainId) {
         SelfHostedDomainConfig config = domainConfigDao.selectOne(new QueryWrapper<SelfHostedDomainConfig>()
                 .eq("cdn_domain_id", cdnDomainId).last("LIMIT 1"));
         if (config != null) {
+            if(sourceAssignments!=null&&sourceAssignments.beginRetirement(cdnDomainId)){config.setStatus("draining");updateDomainConfig(config);return;}
             domainConfigDao.deleteById(config.getId());
             bumpGroupVersion(config.getNodeGroupId());
         }
+    }
+
+    /** Only the original config owner deletes after the private cleanup ticket revalidates durable proofs. */
+    @Transactional(rollbackFor=Exception.class)
+    public void finalizeBodyIoRetirement(SelfHostedBodyIoCleanupService.CleanupTicket ticket) {
+        NativeUsageCaptureService.mandatory();
+        if (ticket == null) throw new IllegalArgumentException("BODY_IO_CLEANUP_TICKET_REQUIRED");
+        Long configId = ticket.configIdForLookup();
+        SelfHostedDomainConfig config = domainConfigDao.selectOne(new QueryWrapper<SelfHostedDomainConfig>()
+                .eq("id", configId).last("FOR UPDATE"));
+        if (config == null || !java.util.Objects.equals(config.getCdnDomainId(), ticket.physicalDomainIdForLookup()))
+            throw new IllegalStateException("BODY_IO_CLEANUP_PHYSICAL_CONFIG_CHANGED");
+        ticket.requireForConfig(config.getId(), config.getCdnDomainId());
+        if (domainConfigDao.deleteById(config.getId()) != 1)
+            throw new IllegalStateException("BODY_IO_CLEANUP_CONFIG_DELETE_NOT_APPLIED");
+        bumpGroupVersion(config.getNodeGroupId());
     }
 
     public void saveCertificate(SelfHostedDomainConfig config, boolean enabled, String certificate, String privateKey,
@@ -1204,6 +1470,83 @@ public class SelfHostedCdnService {
         }
         config.setForceRedirect(Assert.isEmpty(forceRedirect) ? "off" : forceRedirect);
         updateDomainConfig(config);
+    }
+
+    public enum DnsCleanupKind { TENCENT_MANAGED, MANUAL_EXTERNAL }
+
+    /** Host-only immutable metadata; it never substitutes for the private retirement cleanup ticket. */
+    public static final class DnsCleanupOwnership {
+        private final SelfHostedCdnService owner;
+        private final Long configId, physicalDomainId;
+        private final DnsCleanupKind kind;
+        private final String snapshotDigest, snapshotJson;
+        private DnsCleanupOwnership(SelfHostedCdnService owner, Long configId, Long physicalDomainId,
+                                    DnsCleanupKind kind, String snapshotJson) {
+            this.owner=owner; this.configId=configId; this.physicalDomainId=physicalDomainId;
+            this.kind=kind; this.snapshotJson=snapshotJson; this.snapshotDigest=com.kuocai.cdn.service.usage.UsageJson.hash(snapshotJson);
+        }
+        public DnsCleanupKind getKind(){return kind;}
+        public String getSnapshotDigest(){return snapshotDigest;}
+        public JSONObject snapshot(){return JSON.parseObject(snapshotJson);}
+        public Long getConfigIdForLookup(){return configId;}
+        public Long getPhysicalDomainIdForLookup(){return physicalDomainId;}
+        public void requireCurrent(){
+            NativeUsageCaptureService.mandatory();
+            DnsCleanupOwnership current=owner.describeDnsCleanupOwnership(configId,physicalDomainId,JSON.parseObject(snapshotJson).getLong("parentId"));
+            if(kind!=current.kind||!snapshotDigest.equals(current.snapshotDigest))
+                throw new IllegalStateException("BODY_IO_DNS_OWNERSHIP_CHANGED");
+        }
+    }
+
+    /** A compatibility caller may select only a hint; the fixed-parent overload verifies current locked ownership. */
+    @Transactional(propagation=org.springframework.transaction.annotation.Propagation.MANDATORY,rollbackFor=Exception.class)
+    public DnsCleanupOwnership describeDnsCleanupOwnership(Long configId, Long physicalDomainId) {
+        NativeUsageCaptureService.mandatory();
+        if(configId==null||physicalDomainId==null||generations==null)
+            throw new IllegalStateException("BODY_IO_DNS_OWNERSHIP_IDENTITY_REQUIRED");
+        Long parentHint=generations.currentParentForNativeConfig(configId);
+        if(parentHint==null)throw new IllegalStateException("BODY_IO_DNS_OWNERSHIP_PARENT_REQUIRED");
+        return describeDnsCleanupOwnership(configId,physicalDomainId,parentHint);
+    }
+
+    /** Guard and the caller's fixed parent precede current lineage verification and config/group locks. */
+    @Transactional(propagation=org.springframework.transaction.annotation.Propagation.MANDATORY,rollbackFor=Exception.class)
+    public DnsCleanupOwnership describeDnsCleanupOwnership(Long configId, Long physicalDomainId, Long expectedLockedParent) {
+        NativeUsageCaptureService.mandatory();
+        if(configId==null||physicalDomainId==null||expectedLockedParent==null||generations==null)
+            throw new IllegalStateException("BODY_IO_DNS_OWNERSHIP_IDENTITY_REQUIRED");
+        com.kuocai.cdn.service.usage.NativeResourceIdentity identity;
+        try {
+            identity=generations.requireNativeIdentity(physicalDomainId);
+        } catch (org.springframework.dao.EmptyResultDataAccessException absentPhysicalIdentity) {
+            throw new IllegalStateException("BODY_IO_DNS_OWNERSHIP_GENERATION_CHANGED",absentPhysicalIdentity);
+        }
+        if(!identity.proven()||identity.sourceKind!=com.kuocai.cdn.service.usage.NativeResourceIdentity.SourceKind.SELF_HOSTED
+                ||!configId.equals(identity.nativeConfigId)||!physicalDomainId.equals(identity.nativeLocalDomainId))
+            throw new IllegalStateException("BODY_IO_DNS_OWNERSHIP_GENERATION_CHANGED");
+        // This owner verifier locks guard -> this exact parent -> current gen/bindings; it never switches parent.
+        generations.requireCurrentSelfHostedParent(identity,expectedLockedParent);
+        Long parentId=expectedLockedParent;
+        CdnDomain domain=cdnDomainDao.selectOne(new QueryWrapper<CdnDomain>().eq("id",parentId).last("FOR UPDATE"));
+        if(domain==null||!identity.userId.equals(domain.getUserId())||!generations.requireBirthDomainName(identity.generationId).equals(domain.getDomainName()))
+            throw new IllegalStateException("BODY_IO_DNS_OWNERSHIP_PARENT_CHANGED");
+        SelfHostedDomainConfig config=domainConfigDao.selectOne(new QueryWrapper<SelfHostedDomainConfig>()
+                .eq("id",configId).last("FOR UPDATE"));
+        if(config==null||!physicalDomainId.equals(config.getCdnDomainId()))
+            throw new IllegalStateException("BODY_IO_DNS_OWNERSHIP_CONFIG_CHANGED");
+        SelfHostedNodeGroup group=groupDao.selectOne(new QueryWrapper<SelfHostedNodeGroup>()
+                .eq("id",config.getNodeGroupId()).last("FOR UPDATE"));
+        if(group==null)throw new IllegalStateException("BODY_IO_DNS_OWNERSHIP_GROUP_REQUIRED");
+        DnsCleanupKind kind=DnsCleanupKind.TENCENT_MANAGED;
+        String manual="";
+        // This original edition has no manual-DNS capability; missing record ID is not a manual proof.
+        JSONObject snapshot=new JSONObject(true);
+        snapshot.put("generationId",identity.generationId);snapshot.put("configId",configId);snapshot.put("physicalDomainId",physicalDomainId);
+        snapshot.put("parentId",parentId);snapshot.put("userId",domain.getUserId());snapshot.put("domainName",domain.getDomainName());snapshot.put("route",domain.getRoute());
+        snapshot.put("groupId",group.getId());snapshot.put("kind",kind.name());snapshot.put("manualCname",manual);snapshot.put("cname",domain.getCname());snapshot.put("tencentDnsId",domain.getTencentDnsId());
+        snapshot.put("groupDnsStateDigest",com.kuocai.cdn.service.usage.UsageJson.hash(group.getDnsRecordIds()==null?"":group.getDnsRecordIds()));
+        return new DnsCleanupOwnership(this,configId,physicalDomainId,kind,
+                com.kuocai.cdn.service.usage.UsageJson.canonical(snapshot));
     }
 
     public String groupCname(SelfHostedNodeGroup group) {
@@ -1450,17 +1793,11 @@ public class SelfHostedCdnService {
         return node;
     }
 
-    public void recordHostKey(SelfHostedNode node, String hostKey) {
-        node.setSshHostKey(hostKey);
-        node.setUpdateTime(new Date());
-        nodeDao.updateById(node);
-    }
-
-    public void markInstalled(SelfHostedNode node) {
-        nodeDao.update(null, new UpdateWrapper<SelfHostedNode>().eq("id", node.getId())
-                .set("status", "pending").set("ssh_password_cipher", null)
-                .set("cache_local_fallback", 0).set("last_error", null).set("update_time", new Date()));
-        recordStatusEventSafely(node.getId(), "pending", null);
+    public void markInstallPending(SelfHostedNode node, String operationToken, String token) throws BusinessException {
+        if (sshHostKeyTrustService == null) throw new BusinessException("SSH 信任组件不可用");
+        // Keep ciphertext and any new heartbeat. A pending node is still subject to independent verification.
+        boolean changed=sshHostKeyTrustService.markInstallPendingOwned(node.getId(),operationToken,sha256(token));
+        if (changed) recordStatusEventSafely(node.getId(), "pending", null);
         bumpNodeGroups(node.getId());
     }
 
@@ -1470,13 +1807,14 @@ public class SelfHostedCdnService {
         }
     }
 
-    public void markInstallFailed(SelfHostedNode node, String error) {
-        node.setStatus("install_failed");
-        node.setLastError(error == null ? null : error.substring(0, Math.min(error.length(), 1000)));
-        node.setUpdateTime(new Date());
-        nodeDao.updateById(node);
-        recordStatusEventSafely(node.getId(), "install_failed", node.getLastError());
+    public void markInstallFailed(Long nodeId, String operationToken, String error) throws BusinessException {
+        if (sshHostKeyTrustService == null) throw new BusinessException("SSH 信任组件不可用");
+        String detail = error == null ? null : error.substring(0, Math.min(error.length(), 1000));
+        if (sshHostKeyTrustService.markInstallFailedOwned(nodeId, operationToken, detail)) {
+            recordStatusEventSafely(nodeId, "install_failed", detail);
+        }
     }
+
 
     static String portForwardCompatibilityWarning(SelfHostedNode node) {
         if (node == null) {
@@ -1640,9 +1978,6 @@ public class SelfHostedCdnService {
                 && (request.getCacheCleanupMinHits() < 1 || request.getCacheCleanupMinHits() > 1000000)) {
             throw new BusinessException("缓存访问次数阈值必须在 1-1000000 次范围内");
         }
-        if (request.getId() == null && Assert.isEmpty(request.getSshPassword())) {
-            throw new BusinessException("新增节点时 SSH 密码不能为空");
-        }
     }
 
     private JSONArray normalizeDetectedDisks(List<SelfHostedDiskInfo> disks) {
@@ -1785,14 +2120,9 @@ public class SelfHostedCdnService {
 
     private void bumpGroupVersion(Long groupId) {
         long now = System.currentTimeMillis();
-        List<SelfHostedNode> nodes = nodesInGroup(groupId, false);
-        for (SelfHostedNode node : nodes) {
-            long current = node.getDesiredConfigVersion() == null ? 0L : node.getDesiredConfigVersion();
-            long version = Math.max(now, current + 1L);
-            node.setDesiredConfigVersion(version);
-            node.setUpdateTime(new Date());
-            nodeDao.updateById(node);
-        }
+        UpdateWrapper<SelfHostedNode> scope = new UpdateWrapper<SelfHostedNode>()
+                .apply("EXISTS (SELECT 1 FROM self_hosted_group_node WHERE self_hosted_group_node.node_id = self_hosted_node.id AND self_hosted_group_node.group_id = {0})", groupId);
+        incrementDesiredConfigVersion(scope, now, new Date());
     }
 
     private void bumpStorageMembers(String value) {
@@ -1800,19 +2130,10 @@ public class SelfHostedCdnService {
         if (storageKey == null) {
             return;
         }
-        List<SelfHostedNode> nodes = nodeDao.selectList(new QueryWrapper<SelfHostedNode>()
-                .eq("cache_storage_key", storageKey).eq("enabled", 1));
-        if (nodes == null) {
-            return;
-        }
         long now = System.currentTimeMillis();
-        Date updateTime = new Date();
-        for (SelfHostedNode node : nodes) {
-            long current = node.getDesiredConfigVersion() == null ? 0L : node.getDesiredConfigVersion();
-            node.setDesiredConfigVersion(Math.max(now, current + 1L));
-            node.setUpdateTime(updateTime);
-            nodeDao.updateById(node);
-        }
+        UpdateWrapper<SelfHostedNode> scope = new UpdateWrapper<SelfHostedNode>()
+                .eq("cache_storage_key", storageKey).eq("enabled", 1);
+        incrementDesiredConfigVersion(scope, now, new Date());
     }
 
     private void bumpSharedCacheFollowers(SelfHostedNode leader) {
@@ -1821,23 +2142,17 @@ public class SelfHostedCdnService {
         if (storageKey == null || !Integer.valueOf(1).equals(leader.getCacheStorageWriter())) {
             return;
         }
-        List<SelfHostedNode> members = nodeDao.selectList(new QueryWrapper<SelfHostedNode>()
-                .eq("cache_storage_key", storageKey).eq("enabled", 1));
-        if (members == null) {
-            return;
-        }
         long now = System.currentTimeMillis();
-        Date updateTime = new Date();
-        for (SelfHostedNode member : members) {
-            if (member == null || safeEquals(member.getId(), leader.getId())) {
-                continue;
-            }
-            long current = member.getDesiredConfigVersion() == null
-                    ? 0L : member.getDesiredConfigVersion();
-            member.setDesiredConfigVersion(Math.max(now, current + 1L));
-            member.setUpdateTime(updateTime);
-            nodeDao.updateById(member);
-        }
+        UpdateWrapper<SelfHostedNode> scope = new UpdateWrapper<SelfHostedNode>()
+                .eq("cache_storage_key", storageKey).eq("enabled", 1)
+                .ne(leader.getId() != null, "id", leader.getId());
+        incrementDesiredConfigVersion(scope, now, new Date());
+    }
+
+    private void incrementDesiredConfigVersion(UpdateWrapper<SelfHostedNode> scope, long now, Date updateTime) {
+        scope.setSql("desired_config_version = CASE WHEN COALESCE(desired_config_version, 0) >= {0} THEN COALESCE(desired_config_version, 0) + 1 ELSE {1} END", now, now)
+                .set("update_time", updateTime);
+        nodeDao.update(null, scope);
     }
 
     private boolean isNodeConfigCurrent(SelfHostedNode node) {

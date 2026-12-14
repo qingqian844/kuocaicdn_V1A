@@ -41,6 +41,9 @@ public class EmailClient {
      * @return 验证码
      */
     public String sendEmailCode(EmailConfigVo serverConfig, EmailTemplateVo templateConfig, String targetEmail, String verifyCode) throws MessagingException {
+        if (templateConfig == null || Assert.isEmpty(templateConfig.getNotifyTemplateContent())) {
+            throw new MessagingException("邮件服务尚未配置");
+        }
         if (Assert.isEmpty(verifyCode)) {
             // 生成随机验证码
             verifyCode = RandomUtil.randomNumbers(4);
@@ -76,21 +79,26 @@ public class EmailClient {
      * @param content     发送内容
      */
     public void sendEmailWithSubject(EmailConfigVo serverConfig, String subject, String targetEmail, String content, Object... params) throws MessagingException {
-        JavaMailSenderImpl javaMailSender = getJavaMailSender(serverConfig);
-        MimeMessage mimeMessage = javaMailSender.createMimeMessage();
-        MimeMessageHelper helper = new MimeMessageHelper(mimeMessage);
-        helper.setSubject(subject);
-        for (Object param : params) {
-            content = content.replaceFirst("\\%s", Matcher.quoteReplacement(String.valueOf(param)));
+        if (serverConfig == null || serverConfig.empty() || serverConfig.getServerPort() < 1
+                || serverConfig.getServerPort() > 65535 || Assert.isEmpty(content)) {
+            throw new MessagingException("邮件服务尚未配置");
         }
-        helper.setText(content, true);
         try {
+            JavaMailSenderImpl javaMailSender = getJavaMailSender(serverConfig);
+            MimeMessage mimeMessage = javaMailSender.createMimeMessage();
+            MimeMessageHelper helper = new MimeMessageHelper(mimeMessage);
+            helper.setSubject(subject);
+            for (Object param : params) {
+                content = content.replaceFirst("\\%s", Matcher.quoteReplacement(String.valueOf(param)));
+            }
+            helper.setText(content, true);
             helper.setFrom(serverConfig.getSenderMailbox(), serverConfig.getSenderTitle());
-        } catch (UnsupportedEncodingException e) {
-            throw new MessagingException(e.getMessage());
+            helper.setTo(targetEmail);
+            javaMailSender.send(mimeMessage);
+        } catch (MessagingException | UnsupportedEncodingException | RuntimeException ignored) {
+            log.warn("邮件服务未确认发送成功");
+            throw new MessagingException("邮件发送失败，请稍后再试");
         }
-        helper.setTo(targetEmail);
-        javaMailSender.send(mimeMessage);
     }
 
     /**

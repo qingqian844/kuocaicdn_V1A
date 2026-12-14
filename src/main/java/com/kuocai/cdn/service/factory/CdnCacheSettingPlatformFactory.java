@@ -13,8 +13,9 @@ public class CdnCacheSettingPlatformFactory {
      * @return ICdnPlatformService
      */
     public static ICdnCacheSettingPlatformService getCdnPlatform(String route) {
+        if (com.kuocai.cdn.plugin.adapter.ProviderRegistry.isPlugin(route)) return com.kuocai.cdn.plugin.adapter.ProviderRegistry.current().cache(route);
         CdnCacheSettingRoute cdnRoute = CdnCacheSettingRoute.convert(route);
         // 默认返回
-        return cdnRoute.getServiceSupplier().get();
+        return com.kuocai.cdn.plugin.adapter.ProviderRegistry.guardNativeCache(route,cdnRoute.getServiceSupplier().get());
     }
 }

@@ -11,9 +11,9 @@ import lombok.extern.slf4j.Slf4j;
 import net.dreamlu.mica.ip2region.core.Ip2regionSearcher;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.dao.DataAccessException;
 
 import javax.servlet.http.HttpServletRequest;
-import java.net.UnknownHostException;
 import java.util.*;
 
 
@@ -43,14 +43,14 @@ public class LoginDeviceService extends BaseService<LoginDevice> {
      * @param request 请求
      */
     public void saveLoginDevice(Long userId, HttpServletRequest request) {
-        String ip = "";
-        try {
-            ip = BrowserUtils.getIp(request);
-        } catch (UnknownHostException e) {
-            ip = "未知地址";
-        }
+        String ip = BrowserUtils.getIp(request);
         JSONObject browser = BrowserUtils.getBrowser(request);
-        Map<String, Object> ipInfo = BrowserUtils.getIpInfo(ip);
+        Map<String, Object> ipInfo = null;
+        try {
+            ipInfo = queryIpInfo(ip);
+        } catch (RuntimeException unavailable) {
+            log.warn("登录设备IP归属地查询不可用，使用未知位置：{}", unavailable.getClass().getSimpleName());
+        }
         String location = "特殊地址-未知-未知";
         if (Assert.notEmpty(ipInfo)) {
             location = ipInfo.get("country") + "-" + ipInfo.get("city") + "-" + ipInfo.get("districts");
@@ -68,6 +68,10 @@ public class LoginDeviceService extends BaseService<LoginDevice> {
         log.info("保存用户登录设备");
     }
 
+    protected Map<String, Object> queryIpInfo(String ip) {
+        return BrowserUtils.getIpInfo(ip, ip2regionSearcher);
+    }
+
     /**
      * 获取用户最近的登录设备
      *
@@ -80,7 +84,12 @@ public class LoginDeviceService extends BaseService<LoginDevice> {
         wrapper.eq("user_id", userId);
         wrapper.orderByDesc("login_time");
         wrapper.last("limit " + limit);
-        return queryByWrapper(wrapper);
+        try {
+            return queryByWrapper(wrapper);
+        } catch (DataAccessException unavailable) {
+            log.warn("读取最近登录设备失败，按空记录展示：{}", unavailable.getClass().getSimpleName());
+            return Collections.emptyList();
+        }
     }
 
     /**

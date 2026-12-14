@@ -39,6 +39,8 @@ public class SelfHostedDomainServiceImpl extends BaseService<CdnDomain> implemen
 
     private final SelfHostedCdnService selfHostedCdnService;
     private final SysUserService sysUserService;
+    private com.kuocai.cdn.service.NativeResourceGenerationService generations;
+    @org.springframework.beans.factory.annotation.Autowired(required=false) public void setGenerations(com.kuocai.cdn.service.NativeResourceGenerationService value){this.generations=value;}
 
     public SelfHostedDomainServiceImpl(SelfHostedCdnService selfHostedCdnService,
                                        SysUserService sysUserService) {
@@ -102,14 +104,21 @@ public class SelfHostedDomainServiceImpl extends BaseService<CdnDomain> implemen
             failedDomain.setUpdateTime(new Date());
             return save(failedDomain);
         }
-        CdnDomain domain = CdnDomain.builder()
+        final com.kuocai.cdn.service.NativeResourceGenerationService.Creation creation=generations==null?null:generations.reserveSelfHostedCreation(userId,targetRoute,domainName,"self-hosted-create:"+java.util.UUID.randomUUID().toString());
+        final CdnDomain requested = CdnDomain.builder()
                 .userId(userId).domainId("self-" + System.currentTimeMillis()).domainName(domainName)
                 .businessType(businessType).serviceArea(serviceArea).domainStatus("configuring")
                 .route(targetRoute).createTime(new Date()).updateTime(new Date()).build();
-        domain = save(domain);
+        if (creation != null) {
+            return generations.executeSelfHostedCreation(creation, () -> {
+                CdnDomain saved = save(requested);
+                selfHostedCdnService.createDomainConfig(saved,originType,normalizedOrigin,originProtocol,httpPort,httpsPort,originHost,creation);
+                return saved;
+            });
+        }
+        CdnDomain domain = save(requested);
         try {
-            selfHostedCdnService.createDomainConfig(domain, originType, normalizedOrigin, originProtocol,
-                    httpPort, httpsPort, originHost);
+            selfHostedCdnService.createDomainConfig(domain,originType,normalizedOrigin,originProtocol,httpPort,httpsPort,originHost);
             return domain;
         } catch (BusinessException e) {
             deleteById(domain.getId());

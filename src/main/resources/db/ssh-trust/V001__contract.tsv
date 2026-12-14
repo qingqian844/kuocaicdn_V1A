@@ -1,0 +1,50 @@
+TABLE	self_hosted_node	SUBSET	id
+INDEX	self_hosted_node	UNIQUE_FULL	host,ssh_port	ANY_ORDER
+COLUMN	self_hosted_node	id	bigint	N	-	auto_increment
+COLUMN	self_hosted_node	host	varchar(255)	N	-	-
+COLUMN	self_hosted_node	ssh_port	int	N	-	-
+COLUMN	self_hosted_node	ssh_username	varchar(128)	N	-	-
+COLUMN	self_hosted_node	ssh_password_cipher	longtext	Y	-	-
+COLUMN	self_hosted_node	ssh_host_key	varchar(512)	Y	-	-
+COLUMN	self_hosted_node	agent_token_hash	varchar(128)	Y	-	-
+TABLE	self_hosted_ssh_trust	EXACT	node_id
+COLUMN	self_hosted_ssh_trust	node_id	bigint	N	-	-
+COLUMN	self_hosted_ssh_trust	endpoint_version	bigint	N	1	-
+COLUMN	self_hosted_ssh_trust	confirmed_host	varchar(255)	Y	-	-
+COLUMN	self_hosted_ssh_trust	confirmed_port	int	Y	-	-
+COLUMN	self_hosted_ssh_trust	confirmed_key	text	Y	-	-
+COLUMN	self_hosted_ssh_trust	pending_host	varchar(255)	Y	-	-
+COLUMN	self_hosted_ssh_trust	pending_port	int	Y	-	-
+COLUMN	self_hosted_ssh_trust	pending_version	bigint	Y	-	-
+COLUMN	self_hosted_ssh_trust	pending_key	text	Y	-	-
+COLUMN	self_hosted_ssh_trust	pending_fingerprint	varchar(96)	Y	-	-
+COLUMN	self_hosted_ssh_trust	pending_challenge_hash	char(64)	Y	-	-
+COLUMN	self_hosted_ssh_trust	pending_actor	bigint	Y	-	-
+COLUMN	self_hosted_ssh_trust	pending_session_hash	char(64)	Y	-	-
+COLUMN	self_hosted_ssh_trust	pending_expiry_ms	bigint	Y	-	-
+COLUMN	self_hosted_ssh_trust	operation_state	varchar(16)	Y	-	-
+COLUMN	self_hosted_ssh_trust	operation_token_hash	char(64)	Y	-	-
+COLUMN	self_hosted_ssh_trust	operation_started_ms	bigint	Y	-	-
+COLUMN	self_hosted_ssh_trust	operation_owner_instance	varchar(64)	Y	-	-
+COLUMN	self_hosted_ssh_trust	operation_owner_runtime	varchar(255)	Y	-	-
+COLUMN	self_hosted_ssh_trust	operation_owner_started_ms	bigint	Y	-	-
+COLUMN	self_hosted_ssh_trust	operation_endpoint_version	bigint	Y	-	-
+COLUMN	self_hosted_ssh_trust	operation_host	varchar(255)	Y	-	-
+COLUMN	self_hosted_ssh_trust	operation_port	int	Y	-	-
+COLUMN	self_hosted_ssh_trust	operation_key_fingerprint	varchar(96)	Y	-	-
+TABLE	self_hosted_ssh_recovery_audit	EXACT	id
+COLUMN	self_hosted_ssh_recovery_audit	id	bigint	N	-	auto_increment
+COLUMN	self_hosted_ssh_recovery_audit	node_id	bigint	N	-	-
+COLUMN	self_hosted_ssh_recovery_audit	actor_id	bigint	N	-	-
+COLUMN	self_hosted_ssh_recovery_audit	session_hash	char(64)	N	-	-
+COLUMN	self_hosted_ssh_recovery_audit	prior_token_hash	char(64)	N	-	-
+COLUMN	self_hosted_ssh_recovery_audit	prior_state	varchar(16)	N	-	-
+COLUMN	self_hosted_ssh_recovery_audit	owner_instance	varchar(64)	Y	-	-
+COLUMN	self_hosted_ssh_recovery_audit	owner_runtime	varchar(255)	Y	-	-
+COLUMN	self_hosted_ssh_recovery_audit	owner_started_ms	bigint	Y	-	-
+COLUMN	self_hosted_ssh_recovery_audit	endpoint_version	bigint	Y	-	-
+COLUMN	self_hosted_ssh_recovery_audit	endpoint_host	varchar(255)	Y	-	-
+COLUMN	self_hosted_ssh_recovery_audit	endpoint_port	int	Y	-	-
+COLUMN	self_hosted_ssh_recovery_audit	endpoint_fingerprint	varchar(96)	Y	-	-
+COLUMN	self_hosted_ssh_recovery_audit	evidence	varchar(1000)	N	-	-
+COLUMN	self_hosted_ssh_recovery_audit	created_ms	bigint	N	-	-

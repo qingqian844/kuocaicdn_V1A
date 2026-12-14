@@ -10,11 +10,12 @@
     </parent>
     <groupId>com.kuocai.cdn</groupId>
     <artifactId>KuocaiCDN</artifactId>
-    <version>K2.2.1.0</version>
+    <version>K3.0.0</version>
     <name>KuocaiCDN</name>
-    <description>Demo project for Spring Boot</description>
+    <description>KuocaiCDN Open Source Edition</description>
     <properties>
         <java.version>1.8</java.version>
+        <project.build.outputTimestamp>2026-12-14T00:00:00Z</project.build.outputTimestamp>
         <skipTests>true</skipTests>
     </properties>
     <packaging>jar</packaging>
@@ -639,6 +640,18 @@
                     <target>${java.version}</target>
                     <encoding>UTF-8</encoding>
                     <parameters>true</parameters>
+                </configuration>
+            </plugin>
+
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <configuration>
+                    <archive>
+                        <manifestEntries>
+                            <Kuocai-Edition>open</Kuocai-Edition>
+                        </manifestEntries>
+                    </archive>
                 </configuration>
             </plugin>
 

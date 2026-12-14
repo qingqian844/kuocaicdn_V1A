@@ -91,6 +91,26 @@ public class SysUserAccountService extends BaseService<SysUserAccount> {
         save(sysUserAccount);
     }
 
+    /** Only change the display label on the one account linked to this existing user. */
+    @Transactional(propagation = Propagation.MANDATORY, rollbackFor = Exception.class)
+    public void renameLinkedAccount(Long userId, String name) {
+        if (!org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()
+                || userId == null || name == null || name.trim().isEmpty()) {
+            throw new IllegalStateException("更新关联账户需要有效的用户事务");
+        }
+        List<SysUserAccount> rows = dao.selectList(new QueryWrapper<SysUserAccount>()
+                .select("id", "user_id", "user_name").eq("user_id", userId).last("LIMIT 2 FOR UPDATE"));
+        if (rows.size() != 1 || rows.get(0).getId() == null) {
+            throw new org.springframework.dao.DataRetrievalFailureException("无法唯一确认关联账户");
+        }
+        SysUserAccount row = rows.get(0);
+        if (!name.equals(row.getUserName()) && dao.update(null,
+                new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<SysUserAccount>()
+                        .eq("id", row.getId()).eq("user_id", userId).set("user_name", name)) != 1) {
+            throw new org.springframework.dao.DataRetrievalFailureException("关联账户名称保存失败");
+        }
+    }
+
     /**
      * description: 管理员操作进行充值或扣除
      */

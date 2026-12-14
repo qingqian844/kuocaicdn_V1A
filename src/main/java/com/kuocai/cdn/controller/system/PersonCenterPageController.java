@@ -62,7 +62,10 @@ public class PersonCenterPageController extends BaseController {
         map.put("error", error);
         sysUserService.rmCacheUser(loginUserId);
         List<RealNameAuthentication> authentications = realNameAuthenticationService.queryByObj(RealNameAuthentication.builder().userId(loginUserId).status(RealNameAuthenticationStatus.WAIT.getCode()).build());
-        map.put("canSubmit", Assert.isEmpty(authentications));
+        boolean canSubmit = Assert.isEmpty(authentications);
+        map.put("canSubmit", canSubmit);
+        map.put("faceCertificationReady", canSubmit && user != null
+                && "register_not_certified".equals(user.getStatus()) && faceCertifyVerifyService.isConfigured());
         return "user/account/authentication-real-name";
     }
 
@@ -123,7 +126,7 @@ public class PersonCenterPageController extends BaseController {
         try {
             certificationMap = authenticationService.getAlipayCertificationMap(realName, idCardNum);
         } catch (BusinessException e) {
-            log.error("请求支付宝实名认证失败：{}", e.getMessage());
+            log.warn("请求支付宝实名认证失败");
             response.sendRedirect("500");
         }
         String certificationUrl = certificationMap.get("certificationUrl");
@@ -134,9 +137,7 @@ public class PersonCenterPageController extends BaseController {
         userObj.put("idCardNum", idCardNum);
         userObj.put("userId", loginUserId);
         JedisUtil.setStr("alipay-authentication:" + verifyId, userObj.toJSONString(), 5 * 60);
-        log.info("获取到支付宝实名认证链接：{}", certificationUrl);
-        log.info("获取到支付宝实名认证ID：{}", verifyId);
-        log.info("当前登录用户ID：{}", loginUserId);
+        log.info("实名认证请求已受理");
         response.sendRedirect(certificationUrl);
     }
 
@@ -156,7 +157,7 @@ public class PersonCenterPageController extends BaseController {
         try {
             certificationMap = authenticationService.getAlipayCertificationMap(realName, idCardNum);
         } catch (BusinessException e) {
-            log.error("请求支付宝实名认证失败：{}", e.getMessage());
+            log.warn("请求支付宝实名认证失败");
             return RespResult.fail("请求支付宝实名认证失败");
         }
         String certificationUrl = certificationMap.get("certificationUrl");
@@ -167,9 +168,7 @@ public class PersonCenterPageController extends BaseController {
         userObj.put("idCardNum", idCardNum);
         userObj.put("userId", loginUserId);
         JedisUtil.setStr("alipay-authentication:" + verifyId, userObj.toJSONString(), 5 * 60);
-        log.info("获取到支付宝实名认证链接：{}", certificationUrl);
-        log.info("获取到支付宝实名认证ID：{}", verifyId);
-        log.info("当前登录用户ID：{}", loginUserId);
+        log.info("实名认证请求已受理");
         return RespResult.success("获取授权二维码成功", certificationUrl);
     }
 }

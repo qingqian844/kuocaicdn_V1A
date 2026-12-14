@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <!--suppress ThymeleafVariablesResolveInspection -->
-<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
 <head>
     <!-- Required Meta Tags Always Come First -->
     <meta charset="utf-8">
@@ -206,10 +206,9 @@
                     <h1 class="page-header-title">实名认证 <i class="bi-person nav-icon"></i>
 
                     </h1>
-                    <div class="alert alert-soft-danger" role="alert"
-                         th:if="${session.loginUser.status == 'register_not_certified'}">
-                        <i class="bi bi-exclamation-diamond"></i> 根据相关法规和政策要求，必须完成账号实名认证才能使用相关功能。<br/>
-                        <i class="bi bi-exclamation-diamond"></i> 请尽快完成实名认证，否则可能会影响部分功能的使用。
+                    <div class="alert alert-soft-info mb-2" role="note"
+                         th:if="${session.loginUser.status == 'register_not_certified' and canSubmit}">
+                        添加域名前，请先完成实名认证。
                     </div>
                     <div class="alert alert-soft-success" role="alert"
                          th:if="${session.loginUser.status == 'certified'}">
@@ -229,17 +228,22 @@
                     <div class="card">
                         <!-- Header -->
                         <div class="card-header card-header-content-between border-bottom">
-                            <h4 class="card-header-title">提交认证信息
+                            <h4 class="card-header-title">企业认证
                             </h4>
                         </div>
                         <!-- End Header -->
                         <!-- Body -->
-                        <div class="card-body">
+                        <div class="card-body" id="enterprisePending" role="status"
+                             th:if="${!canSubmit and session.loginUser.status == 'register_not_certified'}">
+                            认证申请正在审核中，请在认证记录中查看进度。
+                        </div>
+                        <div class="card-body" id="enterpriseForm"
+                             th:if="${canSubmit and session.loginUser.status == 'register_not_certified'}">
                             <div class="row">
                                 <!-- Form -->
                                 <div class="col-lg-4 mb-4">
                                     <label for="authenticationType"
-                                           class="col-sm-3 col-form-label form-label">认证类型</label>
+                                           class="col-form-label form-label">认证类型</label>
 
                                     <!-- Select -->
                                     <div class="tom-select-custom">
@@ -272,24 +276,24 @@
                                 </script>
                                 <!-- Form -->
                                 <div class="col-lg-4 mb-4">
-                                    <label for="name" class="col-sm-3 col-form-label form-label">名称</label>
+                                    <label for="name" class="col-form-label form-label">企业名称</label>
 
                                     <div class="col-sm-12">
                                         <input id="name" type="text" class="form-control"
                                                maxlength="20"
-                                               placeholder="本人认证填写姓名、企业认证填写营业执照名称">
+                                               placeholder="填写营业执照上的企业名称">
                                     </div>
                                 </div>
                                 <!-- End Form -->
 
                                 <!-- Form -->
                                 <div class="col-lg-4 mb-4">
-                                    <label for="idCardNum" class="col-sm-3 col-form-label form-label">证件号码</label>
+                                    <label for="idCardNum" class="col-form-label form-label">营业执照编号</label>
 
                                     <div class="col-sm-12">
                                         <input id="idCardNum" type="text" class="form-control"
                                                maxlength="30"
-                                               placeholder="本人认证填写身份证号、企业认证填写营业执照编号">
+                                               placeholder="填写营业执照编号">
                                     </div>
                                 </div>
                                 <!-- End Form -->
@@ -300,15 +304,15 @@
                             <div class="row">
                                 <!-- Form -->
                                 <div class="col-lg-6 mb-4">
-                                    <label class="col-sm-4 col-form-label form-label" id="imgLabel">营业执照正本/副本照片</label>
+                                    <label class="col-sm-4 col-form-label form-label" for="logoUploaderFront" id="imgLabel">营业执照正本/副本照片</label>
                                     <div class="col-md-12 mb-3 mb-md-0">
                                         <label class="form-check form-check-dashed" for="logoUploaderFront">
                                             <img id="frontImg" alt="证件正面照片"
                                                  class="avatar avatar-xl avatar-4x3 avatar-centered h-100 mb-2"
                                                  th:src="@{dashboard/assets/svg/illustrations-light/oc-browse-file.svg}">
-                                            <span class="d-block">选择证件正面照片，要求图像清晰</span>
+                                            <span class="d-block">选择清晰的营业执照照片（JPG、PNG）</span>
                                             <input type="file" class="js-file-attach form-check-input"
-                                                   id="logoUploaderFront" data-hs-file-attach-options='{
+                                                   id="logoUploaderFront" accept="image/png,image/jpeg" data-hs-file-attach-options='{
                                                   "textTarget": "#frontImg",
                                                   "mode": "image",
                                                   "targetAttr": "src",
@@ -340,7 +344,7 @@
 
                                 <!-- Form -->
                                 <div class="col-lg-6 mb-4" id="authFileDiv">
-                                    <label class="col-sm-4 col-form-label form-label">企业授权书，<a th:href="@{/downloads/enterprise-authorization-template.docx}" download="萝卜CDN授权书.docx">点击下载模板</a></label>
+                                    <label class="col-sm-4 col-form-label form-label">企业授权书，<a th:href="@{/downloads/enterprise-authorization-template.docx}" download="企业授权书模板.docx">点击下载模板</a></label>
                                     <div class="col-md-12 mb-3 mb-md-0">
                                         <label class="form-check form-check-dashed" for="authFileUploader">
                                             <span class="d-block display-6 mb-3" id="authFileLabel">请选择 PDF 文件</span>
@@ -363,6 +367,7 @@
                                     }
                                     document.getElementById('authFileUploader').addEventListener('change', authFileUploaderChange, false);
                                 </script>
+                            </div>
                         </div>
                         <!-- End Body -->
 
@@ -379,9 +384,9 @@
                                     </div>
                                     <!-- End Col -->
 
-                                    <div class="col-sm" th:if="${canSubmit}">
+                                    <div class="col-sm" th:if="${canSubmit and session.loginUser.status == 'register_not_certified'}">
                                         <div class="d-grid">
-                                            <button class="btn btn-primary" onclick="submitAuthenticationRecord()">
+                                            <button type="button" class="btn btn-primary" onclick="submitAuthenticationRecord()">
                                                 提交认证
                                             </button>
                                         </div>
@@ -424,9 +429,6 @@
 <script th:src="@{dashboard/assets/vendor/hs-navbar-vertical-aside/dist/hs-navbar-vertical-aside.min.js}"></script>
 <script th:src="@{dashboard/assets/vendor/hs-form-search/dist/hs-form-search.min.js}"></script>
 
-<script th:src="@{dashboard/assets/vendor/chart.js/dist/Chart.min.js}"></script>
-<script th:src="@{dashboard/assets/vendor/chartjs-chart-matrix/dist/chartjs-chart-matrix.min.js}"></script>
-<script th:src="@{dashboard/assets/vendor/chartjs-plugin-datalabels/dist/chartjs-plugin-datalabels.min.js}"></script>
 <script th:src="@{dashboard/assets/vendor/daterangepicker/moment.min.js}"></script>
 <script th:src="@{dashboard/assets/vendor/daterangepicker/daterangepicker.js}"></script>
 <script th:src="@{dashboard/assets/vendor/tom-select/dist/js/tom-select.complete.min.js}"></script>
@@ -437,15 +439,14 @@
 
 <!-- JS Front -->
 <script th:src="@{dashboard/assets/js/theme.min.js}"></script>
-<script th:src="@{dashboard/assets/js/hs.theme-appearance-charts.js}"></script>
 
 
 <script th:src="@{common/layer/layer.js}"></script>
-<script th:src="@{common/util/reg.js}"></script>
+<script th:src="@{common/util/reg.js(v='53d9f98718d4db9d')}"></script>
 <script th:src="@{common/custom.js}"></script>
-<script th:src="@{common/custom_ceo.js(v='20260719-logout-fix')}"></script>
+<script th:src="@{common/custom_ceo.js(v='5d20baa3a39e2b21')}"></script>
 <script th:src="@{common/custom_cmo.js}"></script>
-<script th:src="@{common/custom_cto.js(v='20260624-free-package2')}"></script>
+<script th:src="@{common/custom_cto.js(v='0caf60a92d77e52c')}"></script>
 
 
 <!-- JS Plugins Init. -->
@@ -463,10 +464,6 @@
             // INITIALIZATION OF BOOTSTRAP DROPDOWN
             // =======================================================
             HSBsDropdown.init()
-
-            // INITIALIZATION OF CHARTJS
-            // =======================================================
-            HSCore.components.HSChartJS.init('.js-chart')
 
             // INITIALIZATION OF SELECT
             // =======================================================
@@ -524,7 +521,6 @@
 </script>
 
 <!-- End Style Switcher JS -->
-</body>
-
-</html>
 <div th:replace="common/common-dashboard::#agent"></div>
+</body>
+</html>

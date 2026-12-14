@@ -19,6 +19,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("api/self-hosted/agent")
 public class SelfHostedAgentController {
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.kuocai.cdn.service.SelfHostedBodyIoStore bodyIoStore;
     private final SelfHostedCdnService selfHostedCdnService;
     private final SelfHostedDomainStatisticsStorageService statisticsStorageService;
 
@@ -28,6 +30,19 @@ public class SelfHostedAgentController {
         this.statisticsStorageService = statisticsStorageService;
     }
 
+    @PostMapping("body-io")
+    public RespResult bodyIo(@RequestHeader("X-Kuocai-Node-Id") Long nodeId,
+                             @RequestHeader("Authorization") String authorization,
+                             @RequestBody String body) {
+        try {
+            SelfHostedNode node=selfHostedCdnService.authenticate(nodeId,authorization);
+            if(bodyIoStore==null)return RespResult.fail("真实 I/O 来源仓库未就绪");
+            return RespResult.success("ok",bodyIoStore.ingest(node,body));
+        } catch(BusinessException | RuntimeException unconfirmed) {
+            return RespResult.fail("真实 I/O 批次未获持久确认");
+        }
+    }
+
     @PostMapping("statistics")
     public RespResult statistics(@RequestHeader("X-Kuocai-Node-Id") Long nodeId,
                                  @RequestHeader("Authorization") String authorization,
@@ -35,9 +50,10 @@ public class SelfHostedAgentController {
         try {
             SelfHostedNode node = selfHostedCdnService.authenticate(nodeId, authorization);
             boolean stored = statisticsStorageService.ingest(node.getId(), request);
+            if(Integer.valueOf(2).equals(request.getUriProtocol())){com.alibaba.fastjson.JSONObject ack=new com.alibaba.fastjson.JSONObject();ack.put("uriProtocol",2);ack.put("batchId",request.getBatchId());ack.put("stored",stored);return RespResult.success(stored ? "ok" : "duplicate",ack);}
             return RespResult.success(stored ? "ok" : "duplicate");
-        } catch (BusinessException e) {
-            return RespResult.fail(e.getMessage());
+        } catch (BusinessException | IllegalArgumentException e) {
+            return RespResult.fail("统计批次未获确认");
         }
     }
 
@@ -48,7 +64,7 @@ public class SelfHostedAgentController {
         try {
             SelfHostedNode node = selfHostedCdnService.authenticate(nodeId, authorization);
             return RespResult.success("ok", selfHostedCdnService.heartbeat(node, request));
-        } catch (BusinessException e) {
+        } catch (BusinessException | SelfHostedCdnService.HeartbeatRejected e) {
             return RespResult.fail(e.getMessage());
         }
     }

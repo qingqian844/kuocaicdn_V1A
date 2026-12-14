@@ -12,6 +12,8 @@ import org.springframework.stereotype.Component;
 public class BillingTask {
 
     private final FlowBillingService flowBillingService;
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private com.kuocai.cdn.service.NativeRetirementCoordinator retirementCoordinator;
 
     BillingTask(FlowBillingService flowBillingService) {
         this.flowBillingService = flowBillingService;
@@ -41,6 +43,7 @@ public class BillingTask {
     public void flowBillingRetry() {
         log.info("Flow billing retry task start");
         flowBillingService.retryPendingBilling();
+        if (retirementCoordinator != null) retirementCoordinator.scan();
         log.info("Flow billing retry task end");
     }
 

@@ -177,7 +177,7 @@
     </script>
 </head>
 
-<body class="d-flex align-items-center min-h-100">
+<body class="d-flex align-items-center min-h-100" th:with="hasWebsiteAgreement=${websiteAgreementConfig != null and !#strings.isEmpty(websiteAgreementConfig.agreementInfo)}">
 
 <script th:src="@{dashboard/assets/js/hs.theme-appearance.js}"></script>
 
@@ -245,7 +245,7 @@
                         <div class="mb-4">
                             <label class="form-label" for="emailString">邮箱地址
                             </label>
-                            <input type="text" class="form-control form-control-lg" id="emailString" tabindex="1" maxlength="30"
+                            <input type="text" class="form-control form-control-lg" id="emailString" autocomplete="email" tabindex="1"
                                    placeholder="请输入邮箱地址" required>
                         </div>
                         <!-- End Form -->
@@ -269,7 +269,7 @@
                                 <div class="col-sm-8" id="man-machine-verification">
                                 </div>
                                 <div class="col-sm-4">
-                                    <button class="btn btn-primary btn-lg" id="sendEmailButton">获取验证码
+                                    <button class="btn btn-primary btn-lg" id="sendEmailButton" disabled>获取验证码
                                     </button>
                                 </div>
                             </div>
@@ -294,14 +294,14 @@
 
                             <div class="input-group input-group-merge" data-hs-validation-validate-class>
                                 <input type="password" class="form-control form-control-lg"
-                                       name="password" id="userPassword1" placeholder="输入密码" maxlength="16"
+                                       name="password" id="userPassword1" placeholder="输入 8 至 16 位密码"
                                        minlength="8">
                             </div>
                         </div>
                         <!-- End Form -->
 
                         <!-- Form Check -->
-                        <div class="form-check mb-4">
+                        <div class="form-check mb-4" th:if="${hasWebsiteAgreement}">
                             <input class="form-check-input" type="checkbox" value="" id="readme">
                             <label class="form-check-label" for="readme">
                                 我已阅读并同意 <a href="#" data-bs-toggle="modal" data-bs-target="#exampleModalScrollable">《用户协议》</a>
@@ -327,14 +327,14 @@
 </main>
 <!-- ========== END MAIN CONTENT ========== -->
 
-<div class="modal fade" id="exampleModalScrollable" tabindex="-1" role="dialog" aria-labelledby="exampleModalScrollableTitle" aria-hidden="true">
+<div class="modal fade" th:if="${hasWebsiteAgreement}" id="exampleModalScrollable" tabindex="-1" role="dialog" aria-labelledby="exampleModalScrollableTitle" aria-hidden="true">
     <div class="modal-dialog modal-dialog-scrollable" role="document">
         <div class="modal-content">
             <div class="modal-header">
                 <h5 class="modal-title" id="exampleModalScrollableTitle">《服务用户协议》</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
-            <div class="modal-body" th:utext="${websiteAgreementConfig.getAgreementInfo()}">
+            <div class="modal-body" th:utext="${websiteAgreementConfig != null ? websiteAgreementConfig.getAgreementInfo() : ''}">
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-white" data-bs-dismiss="modal">关闭</button>
@@ -357,11 +357,11 @@
 <script th:src="@{dashboard/assets/js/theme.min.js}"></script>
 
 <script th:src="@{common/layer/layer.js}"></script>
-<script th:src="@{common/util/reg.js}"></script>
+<script th:src="@{common/util/reg.js(v='53d9f98718d4db9d')}"></script>
 <script th:src="@{common/custom.js}"></script>
-<script th:src="@{common/custom_ceo.js(v='20260719-logout-fix')}"></script>
+<script th:src="@{common/custom_ceo.js(v='5d20baa3a39e2b21')}"></script>
 <script th:src="@{common/custom_cmo.js}"></script>
-<script th:src="@{common/custom_cto.js(v='20260625-register-no-extra-verify')}"></script>
+<script th:src="@{common/custom_cto.js(v='0caf60a92d77e52c')}"></script>
 <script th:src="@{common/gt4.js}"></script>
 
 <!-- JS Plugins Init. -->
@@ -386,7 +386,18 @@
                 this.verify = JSON.stringify({ captcha_id: gta, lot_number: r.lot_number, gen_time: r.gen_time, pass_token: r.pass_token, captcha_output: r.captcha_output })
             }
         }
-        gt({ captchaId: gta },function (captcha) {
+
+        function verificationUnavailable() {
+            btn.disabled = true;
+            const target = doc.getElementById('man-machine-verification');
+            target.setAttribute('role', 'status');
+            target.textContent = '人机验证暂时不可用，请检查网络后刷新页面。';
+        }
+        if (typeof gt !== 'function') {
+            verificationUnavailable();
+            return;
+        }
+        gt({ captchaId: gta, onError: verificationUnavailable, offlineCb: verificationUnavailable },function (captcha) {
             // captcha为验证码实例
             captcha.appendTo("#man-machine-verification");// 调用appendTo将验证码插入到页的某一个元素中，这个元素用户可以自定义
             function go(e) {
@@ -398,11 +409,10 @@
                 captcha.reset()
             }
             btn.addEventListener('click', go, false)
+            btn.disabled = false
         });
-    })(window, initGeetest4, document)
+    })(window, window.initGeetest4, document)
 </script>
+<div th:replace="common/common-dashboard::#agent"></div>
 </body>
 </html>
-
-<div th:replace="common/common-dashboard::#agent"></div>
-

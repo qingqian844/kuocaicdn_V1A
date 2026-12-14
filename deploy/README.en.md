@@ -1,5 +1,7 @@
 # KuocaiCDN One-Click Deployment
 
+Download the [K3.0.0 JAR and SHA256SUMS](https://github.com/qingqian844/kuocaicdn_V1A/releases/tag/K3.0.0). Verify the files with `sha256sum -c SHA256SUMS` before deployment. Use `upgrade.sh` for existing sites. Remote SSH operations require a [separate trust schema migration](ssh-trust.md).
+
 ## Requirements
 
 - An x86_64 server running Ubuntu, Debian, CentOS, Rocky Linux, or AlmaLinux.
@@ -13,7 +15,7 @@
 Put the open-source JAR in:
 
 ```text
-packages/KuocaiCDN-K2.2.1.0.jar
+packages/KuocaiCDN-K3.0.0.jar
 ```
 
 The JAR filename can be arbitrary. Do not create `env/app.env` manually; the installer generates it.

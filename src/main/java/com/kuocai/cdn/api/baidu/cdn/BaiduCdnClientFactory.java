@@ -16,23 +16,27 @@ public class BaiduCdnClientFactory {
 
     private static volatile CdnClient client;
 
+    @org.springframework.context.annotation.Lazy
     @Bean(name = "baiduCdnClient")
     @DependsOn("preloadComponent")
     public static CdnClient initClient() {
         log.info("==========> 初始化百度CDN客户端 <==========");
-        if (client == null) {
-            synchronized (BaiduCdnClientFactory.class) {
-                if (client == null) {
-                    client = createClient();
-                }
-            }
-        }
+        return getClient();
+    }
+
+    public static synchronized CdnClient getClient() {
+        if (client == null) client = createClient();
         return client;
+    }
+
+    public static synchronized void applyConfiguration(String id, String secret) {
+        BaiduCdn.AccessKeyId = id == null ? "" : id.trim();
+        BaiduCdn.SecretAccessKy = secret == null ? "" : secret.trim();
+        client = null;
     }
 
     public static CdnClient createClient() {
         if (Assert.isEmpty(BaiduCdn.AccessKeyId) || Assert.isEmpty(BaiduCdn.SecretAccessKy)) {
-            log.error("==========> 百度CDN客户端初始化失败，AccessKeyId 或 SecretAccessKy 为空 <==========");
             return null;
         }
         BceClientConfiguration config = new BceClientConfiguration()
