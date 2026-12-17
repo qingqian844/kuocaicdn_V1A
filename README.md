@@ -4,7 +4,7 @@ KuocaiCDN Open Source Edition is a Spring Boot based CDN management platform for
 
 括彩 CDN 开源版是一套基于 Spring Boot 的 CDN 管理系统，适合需要自建 CDN 管理平台的企业、服务商和技术团队使用。系统可用于统一管理 CDN 域名、厂商账号、证书、源站配置、缓存规则、流量统计和余额计费。
 
-**开源版 K3.0.0**　[下载 JAR](https://github.com/qingqian844/kuocaicdn_V1A/releases/download/K3.0.0/KuocaiCDN-K3.0.0.jar) · [SHA-256](https://github.com/qingqian844/kuocaicdn_V1A/releases/download/K3.0.0/SHA256SUMS) · [发布说明](https://github.com/qingqian844/kuocaicdn_V1A/releases/tag/K3.0.0) · [更新日志](CHANGELOG.md) · [部署指南](deploy/README.md)
+**开源版 K3.0.1**　[下载 JAR](https://github.com/qingqian844/kuocaicdn_V1A/releases/download/K3.0.1/KuocaiCDN-K3.0.1.jar) · [SHA-256](https://github.com/qingqian844/kuocaicdn_V1A/releases/download/K3.0.1/SHA256SUMS) · [发布说明](https://github.com/qingqian844/kuocaicdn_V1A/releases/tag/K3.0.1) · [更新日志](CHANGELOG.md) · [部署指南](deploy/README.md)
 
 ## 界面截图 / Screenshots
 
@@ -25,12 +25,12 @@ KuocaiCDN Open Source Edition is a Spring Boot based CDN management platform for
 ---
 官网：[https://www.kuocai.net/](https://www.kuocai.net/) 
 
-## K3.0.0 更新重点
+## K3.0.1 更新重点
 
-- 自建节点安装前核对 SSH 主机指纹。安装过程中锁定目标和操作凭证，断线后可核查进程、服务与心跳，避免重复提交。
-- 修复并发请求导致的偶发 403，统一后台建号、编辑和首次登录的输入提示，支持带 `+` 的邮箱地址。
-- 修复空站刷新统计和切换线路时的异常。补充用量来源记录、事件通知和站内信的可选接入接口。
-- 开源版仍可独立部署，无需商业授权。使用自建节点 SSH 功能前，请先完成[信任表迁移](deploy/ssh-trust.md)。
+- **AI 中转站一键安装**。升级主程序后，先关联站点，再进入「系统设置 → 插件与主题市场 → AI 中转站」点击「一键安装」。安装前入口和接口默认关闭。
+- **原后台的管理员与用户功能**。管理员登记上游、配置渠道、模型映射和定价。用户浏览模型广场、管理令牌与预算、查看任务和用量。
+- **使用原账户余额模拟结算**。站点不真实扣款，真实上游可能收费。停用或卸载均保留数据。
+- **沿用原市场网关**。原有主题和插件可继续使用。已手动部署 v0.3.0 的站点请在安装前阅读[升级和数据迁移说明](deploy/ai-relay.md)。
 
 ## 中文说明
 
@@ -96,6 +96,8 @@ KuocaiCDN Open Source Edition is a Spring Boot based CDN management platform for
 
 ### 构建方式
 
+需要在 JAR 内附带 Linux x86_64 中转运行时，请先执行[运行时准备步骤](deploy/ai-relay.md#从开源代码构建)。直接使用发布版 JAR 已包含该运行时。
+
 以下命令使用 JDK 8 和 Maven 3.9.9。首次执行 `initialize` 会将仓库内的华为云 SDK 安装到本地 Maven 仓库。
 
 ```bash
@@ -103,7 +105,7 @@ mvn initialize
 mvn -DskipTests=false clean package
 ```
 
-构建输出为 `target/KuocaiCDN-K3.0.0.jar`。直接部署时也可以下载本页顶部的 JAR 和 `SHA256SUMS`，放在同一目录后执行 `sha256sum -c SHA256SUMS`（macOS 使用 `shasum -a 256 -c SHA256SUMS`）。
+构建输出为 `target/KuocaiCDN-K3.0.1.jar`。直接部署时也可以下载本页顶部的 JAR 和 `SHA256SUMS`，放在同一目录后执行 `sha256sum -c SHA256SUMS`（macOS 使用 `shasum -a 256 -c SHA256SUMS`）。
 
 已有站点升级前请先备份。安装空库只用于新站点。若需远程管理自建节点，请阅读 [SSH 信任表迁移说明](deploy/ssh-trust.md)。
 
@@ -134,7 +136,7 @@ deploy/
 ├── caddy/
 ├── env/
 ├── packages/
-│   └── KuocaiCDN-K3.0.0.jar
+│   └── KuocaiCDN-K3.0.1.jar
 ├── scripts/
 └── sql/
 ```
@@ -199,7 +201,7 @@ bash /opt/kuocai-cdn/status.sh
 bash /opt/kuocai-cdn/backup.sh
 
 # 更新 JAR
-bash /opt/kuocai-cdn/upgrade.sh /root/KuocaiCDN-K3.0.0.jar
+bash /opt/kuocai-cdn/upgrade.sh /root/KuocaiCDN-K3.0.1.jar
 
 ```
 
@@ -220,7 +222,7 @@ bash /opt/kuocai-cdn/upgrade.sh /root/KuocaiCDN-K3.0.0.jar
 手工启动前，请在运行环境或外部配置文件中设置数据库、缓存等依赖的连接参数。密钥和密码请通过受控配置传入。
 
 ```bash
-java -jar KuocaiCDN-K3.0.0.jar
+java -jar KuocaiCDN-K3.0.1.jar
 ```
 
 ### 常用配置项
@@ -368,6 +370,8 @@ Recommended environment:
 
 ### Build
 
+K3.0.1 includes an optional AI relay. Link your site first, then install it in the CDN administrator’s plugin marketplace. The relay reads the existing balance and simulates charges. Upstream providers can bill real requests. The release JAR includes the Linux x86_64 relay runtime. To include it in a source build, follow the [runtime preparation steps](deploy/ai-relay.md#从开源代码构建) before running Maven. The site gateway still runs independently.
+
 Use JDK 8 and Maven 3.9.9. The first command installs the bundled Huawei SDK in the local Maven repository.
 
 ```bash
@@ -375,7 +379,7 @@ mvn initialize
 mvn -DskipTests=false clean package
 ```
 
-The build produces `target/KuocaiCDN-K3.0.0.jar`. You can also download the [release JAR and checksum](https://github.com/qingqian844/kuocaicdn_V1A/releases/tag/K3.0.0). Save both files in the same directory and run `sha256sum -c SHA256SUMS` on Linux or `shasum -a 256 -c SHA256SUMS` on macOS.
+The build produces `target/KuocaiCDN-K3.0.1.jar`. You can also download the [release JAR and checksum](https://github.com/qingqian844/kuocaicdn_V1A/releases/tag/K3.0.1). Save both files in the same directory and run `sha256sum -c SHA256SUMS` on Linux or `shasum -a 256 -c SHA256SUMS` on macOS.
 
 Back up existing sites before upgrading. Use the empty database script only for new installations. Remote SSH operations require a [separate trust schema migration](deploy/ssh-trust.md).
 
@@ -422,7 +426,7 @@ rm -f /opt/kuocai-cdn/env/first-login.txt
 ```bash
 bash /opt/kuocai-cdn/status.sh
 bash /opt/kuocai-cdn/backup.sh
-bash /opt/kuocai-cdn/upgrade.sh /root/KuocaiCDN-K3.0.0.jar
+bash /opt/kuocai-cdn/upgrade.sh /root/KuocaiCDN-K3.0.1.jar
 ```
 
 See [deploy/README.en.md](deploy/README.en.md) for the delivery-package instructions.
@@ -432,7 +436,7 @@ See [deploy/README.en.md](deploy/README.en.md) for the delivery-package instruct
 Configure service connections and credentials through your deployment environment or a protected external configuration file before starting the application.
 
 ```bash
-java -jar KuocaiCDN-K3.0.0.jar
+java -jar KuocaiCDN-K3.0.1.jar
 ```
 
 ### Common Configuration

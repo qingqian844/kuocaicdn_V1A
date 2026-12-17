@@ -9,7 +9,7 @@
 <header id="header"
         class="navbar navbar-expand-lg navbar-fixed navbar-height navbar-container navbar-bordered bg-white"
         th:fragment="header(curPage, dashboardLogo, dashboardIcon)">
-    <script th:inline="javascript">
+    <script th:inline="javascript" th:attr="nonce=${kcRelayNonce}">
         window.kuocaiAdminPath = /*[[${websiteBaseConfig != null and !#strings.isEmpty(websiteBaseConfig.adminPath) ? websiteBaseConfig.adminPath : 'kuocaiadmin'}]]*/ 'kuocaiadmin';
         window.kuocaiLoginRole = /*[[${loginUserRoleCode}]]*/ '';
     </script>
@@ -574,6 +574,25 @@
                             <span class="nav-link-title">SCDN 高防</span>
                         </a>
                     </div>
+<div class="nav-item" data-kuocai-relay="entry" th:if="${kcAiRelayEnabled == true}">
+    <a th:class="${curPage == 'ai-relay' ? 'nav-link dropdown-toggle active' : 'nav-link dropdown-toggle collapsed'}"
+       href="#navbarVerticalMenuAiRelay" role="button" data-bs-toggle="collapse"
+       data-bs-target="#navbarVerticalMenuAiRelay" th:attr="aria-expanded=${curPage == 'ai-relay'}"
+       aria-controls="navbarVerticalMenuAiRelay">
+        <i class="bi-diagram-3 nav-icon"></i><span class="nav-link-title">AI 中转站</span>
+    </a>
+    <div id="navbarVerticalMenuAiRelay" data-bs-parent="#navbarVerticalMenuPagesMenu"
+         th:class="${curPage == 'ai-relay' ? 'nav-collapse collapse show' : 'nav-collapse collapse'}">
+        <a class="nav-link" href="/ai-relay#overview" data-relay-page="overview">用量概览</a>
+        <a class="nav-link" href="/ai-relay#models" data-relay-page="models">模型广场</a>
+        <a class="nav-link" th:if="${session.loginUserRoleCode == 'admin'}" href="/ai-relay#channels" data-relay-page="channels">渠道配置</a>
+        <a class="nav-link" th:if="${session.loginUserRoleCode == 'admin'}" href="/ai-relay#catalog" data-relay-page="catalog">模型定价</a>
+        <a class="nav-link" href="/ai-relay#tokens" data-relay-page="tokens">访问令牌</a>
+        <a class="nav-link" href="/ai-relay#budget" data-relay-page="budget">模拟额度</a>
+        <a class="nav-link" href="/ai-relay#jobs" data-relay-page="jobs">绘图任务</a>
+        <a class="nav-link" href="/ai-relay#logs" data-relay-page="logs">调用记录</a>
+    </div>
+</div>
 
                     <!-- 折叠 -->
                     <div class="nav-item">
@@ -837,6 +856,25 @@
                             <span class="nav-link-title">SCDN 高防</span>
                         </a>
                     </div>
+<div class="nav-item" data-kuocai-relay="entry" th:if="${kcAiRelayEnabled == true}">
+    <a th:class="${curPage == 'ai-relay' ? 'nav-link dropdown-toggle active' : 'nav-link dropdown-toggle collapsed'}"
+       href="#navbarVerticalMenuAiRelay" role="button" data-bs-toggle="collapse"
+       data-bs-target="#navbarVerticalMenuAiRelay" th:attr="aria-expanded=${curPage == 'ai-relay'}"
+       aria-controls="navbarVerticalMenuAiRelay">
+        <i class="bi-diagram-3 nav-icon"></i><span class="nav-link-title">AI 中转站</span>
+    </a>
+    <div id="navbarVerticalMenuAiRelay" data-bs-parent="#navbarVerticalMenuPagesMenu"
+         th:class="${curPage == 'ai-relay' ? 'nav-collapse collapse show' : 'nav-collapse collapse'}">
+        <a class="nav-link" href="/ai-relay#overview" data-relay-page="overview">用量概览</a>
+        <a class="nav-link" href="/ai-relay#models" data-relay-page="models">模型广场</a>
+        <a class="nav-link" th:if="${session.loginUserRoleCode == 'admin'}" href="/ai-relay#channels" data-relay-page="channels">渠道配置</a>
+        <a class="nav-link" th:if="${session.loginUserRoleCode == 'admin'}" href="/ai-relay#catalog" data-relay-page="catalog">模型定价</a>
+        <a class="nav-link" href="/ai-relay#tokens" data-relay-page="tokens">访问令牌</a>
+        <a class="nav-link" href="/ai-relay#budget" data-relay-page="budget">模拟额度</a>
+        <a class="nav-link" href="/ai-relay#jobs" data-relay-page="jobs">绘图任务</a>
+        <a class="nav-link" href="/ai-relay#logs" data-relay-page="logs">调用记录</a>
+    </div>
+</div>
 
                     <!-- 折叠 -->
                     <div class="nav-item">

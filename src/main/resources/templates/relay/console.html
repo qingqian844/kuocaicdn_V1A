@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+    <title th:text="${(openAgent ? agentConfig.websiteName : websiteBaseConfig.websiteName) + ' AI 中转站'}">AI 中转站</title>
+    <link rel="shortcut icon" th:href="${openAgent ? agentConfig.icon : websiteBaseConfig.websiteIconImg}">
+    <link rel="stylesheet" href="/dashboard/assets/vendor/bootstrap-icons/font/bootstrap-icons.css">
+    <script src="/dashboard/assets/js/index.var.js"></script>
+    <link rel="preload" href="/dashboard/assets/css/theme.min.css" data-hs-appearance="default" as="style">
+    <link rel="preload" href="/dashboard/assets/css/theme-dark.min.css" data-hs-appearance="dark" as="style">
+    <script src="/common/kuocai-relay/K3.0.1/appearance.js"></script>
+    <style>
+        .navbar-brand img { max-height: 2rem; object-fit: contain; object-position: left center; }
+        .navbar-brand .dashboard-brand-text { vertical-align: middle; font-size: 1rem; font-weight: 600; }
+    </style>
+    <link rel="stylesheet" href="/common/kuocai-relay/K3.0.1/style.css">
+    <style data-hs-appearance-onload-styles>* {transition: unset !important}</style>
+    <noscript><link rel="stylesheet" href="/dashboard/assets/css/theme.min.css"></noscript>
+</head>
+<body class="has-navbar-vertical-aside navbar-vertical-aside-show-xl footer-offset"
+      th:attr="data-site-name=${openAgent ? agentConfig.websiteName : websiteBaseConfig.websiteName}">
+<script src="/dashboard/assets/js/hs.theme-appearance.js"></script>
+<script src="/dashboard/assets/vendor/hs-navbar-vertical-aside/dist/hs-navbar-vertical-aside-mini-cache.js"></script>
+<div th:replace="common/common-dashboard::header(curPage='ai-relay', dashboardLogo=${dashboardLogo}, dashboardIcon=${dashboardIcon})"></div>
+<div th:replace="common/common-dashboard::aside(curPage='ai-relay', dashboardLogo=${dashboardLogo}, dashboardIcon=${dashboardIcon})"></div>
+<main id="content" role="main" class="main">
+    <div id="kc-relay" class="content container-fluid" tabindex="-1"
+         th:attr="data-role=${loginUserRoleCode},data-actor=${session.loginUser.id}">
+        <div class="page-header"><h1 class="page-header-title">AI 中转站 <i class="bi-diagram-3 nav-icon"></i></h1></div>
+        <div class="card card-body text-center" role="status">
+            <div class="d-flex gap-2 justify-content-center align-items-center"><span class="spinner-border spinner-border-sm"></span>正在读取本站账户和用量…</div>
+            <noscript>请开启 JavaScript 后刷新页面。</noscript>
+        </div>
+    </div>
+    <div th:replace="common/common-dashboard::#footer(curPage='ai-relay')"></div>
+</main>
+<div th:replace="common/common-dashboard::#offcanvasActivityStream(curPage='ai-relay')"></div>
+<div th:replace="common/common-dashboard::#agent"></div>
+<div id="kc-relay-notice" class="position-fixed bottom-0 start-50 translate-middle-x mb-4 alert alert-dark shadow-sm" role="status" aria-live="polite" hidden></div>
+<div id="kc-relay-dialog" class="modal" tabindex="-1" aria-labelledby="kc-relay-title" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable"></div>
+</div>
+<script src="/dashboard/assets/vendor/jquery/dist/jquery.min.js"></script>
+<script src="/dashboard/assets/vendor/jquery-migrate/dist/jquery-migrate.min.js"></script>
+<script src="/dashboard/assets/vendor/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
+<script src="/common/kuocai-relay/K3.0.1/hs-navbar-vertical-aside.js"></script>
+<script src="/common/kuocai-relay/K3.0.1/hs-form-search.js"></script>
+<script src="/dashboard/assets/vendor/chart.js/dist/chart.js"></script>
+<script src="/dashboard/assets/js/theme.min.js"></script>
+<script src="/dashboard/assets/js/hs.theme-appearance-charts.js"></script>
+<script src="/common/layer/layer.js"></script>
+<script src="/common/util/reg.js"></script>
+<script src="/common/custom.js?v=20260707-disable-loading"></script>
+<script src="/common/custom_ceo.js?v=20260719-logout-fix"></script>
+<script src="/common/custom_cmo.js"></script>
+<script src="/common/custom_cto.js?v=20260624-free-package2"></script>
+<script type="module" src="/common/kuocai-relay/K3.0.1/app.js"></script>
+</body>
+</html>

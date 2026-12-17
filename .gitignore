@@ -23,3 +23,7 @@ __pycache__/
 
 .DS_Store
 Thumbs.db
+
+# K3.0.1 relay
+.kuocai-ai-relay/
+/src/main/resources/kuocai-relay-runtime/node-linux-x64.gz

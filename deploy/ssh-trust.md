@@ -1,6 +1,6 @@
 # 自建节点的 SSH 信任表
 
-K3.0.0 的节点安装、重装和 SSH 管理依赖独立的信任表。应用启动时不会自动创建这两张表。没有使用远程节点管理的站点可以跳过本节。未完成迁移或目标验证失败时，相关操作保持关闭。
+K3.0.1 的节点安装、重装和 SSH 管理依赖独立的信任表。应用启动时不会自动创建这两张表。没有使用远程节点管理的站点可以跳过本节。未完成迁移或目标验证失败时，相关操作保持关闭。
 
 ## 迁移前
 
@@ -24,7 +24,7 @@ K3.0.0 的节点安装、重装和 SSH 管理依赖独立的信任表。应用�
 
 ```sh
 java -Dloader.main=com.kuocai.cdn.component.SshTrustMigrationCli \
-  -cp KuocaiCDN-K3.0.0.jar org.springframework.boot.loader.PropertiesLauncher
+  -cp KuocaiCDN-K3.0.1.jar org.springframework.boot.loader.PropertiesLauncher
 ```
 
 退出码为 0 且显示 `SSH trust V001 migration ready` 后，核对 `self_hosted_ssh_trust` 和 `self_hosted_ssh_recovery_audit` 的[表结构](../src/main/resources/db/ssh-trust/V001__ssh_trust.sql)。结构不一致时请停止操作并检查目标库。保留原表和审计记录。完成核对后移除一次性账户及临时凭据。

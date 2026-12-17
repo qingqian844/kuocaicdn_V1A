@@ -52,6 +52,13 @@ public class PluginPlatformController {
     public PluginPlatformController(Environment environment, SysUserService users, CdnDomainService domains, PluginProductPolicy policy) {
         this.environment=environment;this.users=users;this.domains=domains;this.policy=policy;
     }
+    /** v1 agent identity is fixed when the local gateway is paired with the market. */
+    private void gatewayIdentity(JSONObject context){
+        String version=policy.productBuild();
+        String build=PluginProductPolicy.gatewayBuild(environment,policy);
+        if(!"public".equals(context.getString("principal")))context.put("hostVersion",version);
+        context.put("productBuild",build);
+    }
     @RequestMapping(value={"/plugin-platform/v1/admin/**","/plugin-platform/v1/view/**"},method={RequestMethod.GET,RequestMethod.POST})
     public void gateway(HttpServletRequest request,HttpServletResponse response) throws Exception {
         response.setHeader("Cache-Control","no-store");
@@ -86,7 +93,7 @@ public class PluginPlatformController {
             }
             JSONObject context=new JSONObject();
             context.put("actorId",String.valueOf(userId));context.put("admin",admin);
-            context.put("edition",policy.edition());context.put("productBuild",policy.productBuild());context.put("host",siteHost);
+            context.put("edition",policy.edition());gatewayIdentity(context);context.put("host",siteHost);
             context.put("csrfToken",csrf);context.put("csrfVerified",true);
             List<String> actorCapabilities=new ArrayList<>(Arrays.asList("cdn.domain.read","plugin.data.read","plugin.data.write","ui.slot.register","events.subscribe","jobs.schedule","public.content.read"));
             if(admin)actorCapabilities.addAll(Arrays.asList("public.content.publish","ui.presentation.manage"));
@@ -226,7 +233,7 @@ public class PluginPlatformController {
             URI endpoint=URI.create(raw);if(token.length()<32||!"http".equals(endpoint.getScheme())||!Arrays.asList("127.0.0.1","::1").contains(endpoint.getHost())||endpoint.getUserInfo()!=null||endpoint.getQuery()!=null||endpoint.getFragment()!=null||!(endpoint.getPath().isEmpty()||"/".equals(endpoint.getPath())))throw new IllegalArgumentException();
             if(!host.equals(canonicalRequestHost(request))){error(response,403,"SITE_HOST_MISMATCH","公开扩展站点域名不匹配");return;}policy.requireValid(host);
             String path=request.getRequestURI().substring(request.getContextPath().length());if(!path.startsWith("/plugin-platform/v1/public/")||!"GET".equals(request.getMethod())){error(response,405,"PUBLIC_READ_ONLY","公开扩展只允许GET");return;}
-            JSONObject context=new JSONObject();context.put("principal","public");context.put("host",host);context.put("edition",policy.edition());context.put("productBuild",policy.productBuild());context.put("productAllows",true);context.put("routeAllows",false);
+            JSONObject context=new JSONObject();context.put("principal","public");context.put("host",host);context.put("edition",policy.edition());gatewayIdentity(context);context.put("productAllows",true);context.put("routeAllows",false);
             HttpURLConnection connection=openConnection(endpoint.resolve(path+(request.getQueryString()==null?"":"?"+request.getQueryString())));
             try{connection.setInstanceFollowRedirects(false);connection.setConnectTimeout(3000);connection.setReadTimeout(10000);connection.setRequestMethod("GET");connection.setRequestProperty("Authorization","Bearer "+token);connection.setRequestProperty("X-Kuocai-Context",Base64.getUrlEncoder().withoutPadding().encodeToString(context.toJSONString().getBytes(StandardCharsets.UTF_8)));
                 int status=connection.getResponseCode();response.setStatus(status);for(String name:Arrays.asList("Content-Type","Content-Security-Policy","Referrer-Policy")){String value=connection.getHeaderField(name);if(value!=null)response.setHeader(name,value);}InputStream stream=status>=400?connection.getErrorStream():connection.getInputStream();if(stream!=null)try(InputStream input=stream){response.getOutputStream().write(readLimited(input,20*1024*1024));}

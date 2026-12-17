@@ -1,4 +1,4 @@
--- KuocaiCDN K3.0.0 open source clean installation database
+-- KuocaiCDN K3.0.1 open source clean installation database
 -- Schema plus required initial settings only; no production business data or credentials.
 
 

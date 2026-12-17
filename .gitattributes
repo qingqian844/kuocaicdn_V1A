@@ -19,3 +19,11 @@
 /src/main/resources/static/common/util/reg.js text eol=lf
 /src/main/resources/static/common/custom_ceo.js text eol=lf
 /src/main/resources/static/common/custom_cto.js text eol=lf
+
+# The relay verifies every packaged worker file against manifest.sha256.
+/src/main/resources/kuocai-relay-worker/** text eol=lf
+/src/main/resources/kuocai-relay-runtime/LICENSE-node.txt -text whitespace=-space-before-tab
+/src/main/resources/kuocai-relay-runtime/*.sha256 text eol=lf
+/src/main/resources/kuocai-market/** text eol=lf
+/src/main/resources/static/common/kuocai-relay/** text eol=lf
+/deploy/*.py text eol=lf

@@ -1,6 +1,8 @@
 # KuocaiCDN One-Click Deployment
 
-Download the [K3.0.0 JAR and SHA256SUMS](https://github.com/qingqian844/kuocaicdn_V1A/releases/tag/K3.0.0). Verify the files with `sha256sum -c SHA256SUMS` before deployment. Use `upgrade.sh` for existing sites. Remote SSH operations require a [separate trust schema migration](ssh-trust.md).
+If you previously deployed the standalone AI relay v0.3.0, stop it and follow the [migration guide](ai-relay.md) before installing the bundled module. Upgrading the JAR alone leaves the module disabled.
+
+Download the [K3.0.1 JAR and SHA256SUMS](https://github.com/qingqian844/kuocaicdn_V1A/releases/tag/K3.0.1). Verify the files with `sha256sum -c SHA256SUMS` before deployment. Use `upgrade.sh` for existing sites. Remote SSH operations require a [separate trust schema migration](ssh-trust.md).
 
 ## Requirements
 
@@ -15,7 +17,7 @@ Download the [K3.0.0 JAR and SHA256SUMS](https://github.com/qingqian844/kuocaicd
 Put the open-source JAR in:
 
 ```text
-packages/KuocaiCDN-K3.0.0.jar
+packages/KuocaiCDN-K3.0.1.jar
 ```
 
 The JAR filename can be arbitrary. Do not create `env/app.env` manually; the installer generates it.
